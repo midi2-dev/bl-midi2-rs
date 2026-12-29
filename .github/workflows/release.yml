@@ -1,0 +1,146 @@
+# Keeps a `release` branch up to date with the next versions, the changelog and
+# the README's version, and publishes to crates.io whatever merging that branch
+# into `main` leaves unpublished. See release-plz.toml and cliff.toml.
+#
+# NOTE: the workflow only uses GITHUB_TOKEN, and it opens no pull request: the
+# organization doesn't allow GitHub Actions to create pull requests. A
+# maintainer opens the PR from `release` into `main` by hand.
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  # Publish and tag the crates whose version isn't on crates.io yet, and give
+  # midi2's tag a GitHub release.
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    # NOTE: forks have no crates.io token; only the upstream repo releases.
+    if: ${{ github.repository == 'midi2-dev/bl-midi2-rs' }}
+    permissions:
+      contents: write
+      # NOTE: release-plz looks up the PR a commit came from, to publish only
+      # when the commit merged the `release` branch.
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &install-rust
+        name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run release-plz
+        id: release-plz
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      - name: Find midi2's release
+        id: released
+        env:
+          RELEASES: ${{ steps.release-plz.outputs.releases }}
+        run: |
+          [ -n "$RELEASES" ] || RELEASES='[]'
+          tag=$(jq -r '.[] | select(.package_name == "midi2") | .tag' <<<"$RELEASES")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Install git-cliff
+        if: steps.released.outputs.tag != ''
+        uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff@2
+      - name: Create the GitHub release
+        if: steps.released.outputs.tag != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.released.outputs.tag }}
+        run: |
+          git fetch --tags --force origin
+          git cliff --latest --strip all -o notes.md
+          gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag
+
+  # Rebuild the `release` branch from `main`: the next versions, the changelog
+  # and the README's version, in one commit.
+  release-branch:
+    name: Release branch
+    # NOTE: after publishing, so that the versions a merge of `release` has
+    # just published aren't proposed again.
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      # NOTE: to push the `release` branch.
+      contents: write
+      # NOTE: to run CI on the `release` branch; see the last step.
+      actions: write
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - *install-rust
+      - name: Install release-plz, cargo-semver-checks and git-cliff
+        uses: taiki-e/install-action@v2
+        with:
+          tool: release-plz,cargo-semver-checks,git-cliff@2
+      - name: Bump the versions
+        id: bump
+        run: |
+          # NOTE: the version of each published crate, as {"<crate>": "<version>"}.
+          versions() {
+            cargo metadata --no-deps --format-version 1 \
+              | jq -c '[.packages[] | select(.publish != []) | {(.name): .version}] | add'
+          }
+          before=$(versions)
+          release-plz update
+          after=$(versions)
+          # NOTE: e.g. "midi2 0.12.0, midi2_proc 0.11.2".
+          changes=$(jq -rn --argjson a "$before" --argjson b "$after" \
+            '[$b | to_entries[] | select($a[.key] != .value) | "\(.key) \(.value)"] | join(", ")')
+          echo "changes=$changes" >> "$GITHUB_OUTPUT"
+          if [ "$(jq -r .midi2 <<<"$before")" != "$(jq -r .midi2 <<<"$after")" ]; then
+            echo "midi2=$(jq -r .midi2 <<<"$after")" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Update the changelog and the README
+        if: steps.bump.outputs.midi2 != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.bump.outputs.midi2 }}
+        run: |
+          # NOTE: the branch is rebuilt from `main` on every run, so prepending
+          # adds the next release's section exactly once.
+          git cliff --unreleased --tag "$VERSION" --prepend CHANGELOG.md
+          # NOTE: the README's installation snippet names midi2's version.
+          sed -i -E "s/^(midi2 = \{ version = \")[^\"]+/\1$VERSION/" README.md
+      - name: Push the release branch
+        if: steps.bump.outputs.changes != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANGES: ${{ steps.bump.outputs.changes }}
+        run: |
+          git switch -c release
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -a -m "chore(release): prepare $CHANGES"
+          git push --force origin release
+          # NOTE: GitHub starts no workflow for a push made with GITHUB_TOKEN,
+          # so the push above gives the release PR no CI. A workflow_dispatch
+          # is the exception: run CI on the branch's new commit by hand.
+          gh workflow run ci.yml --ref release
+      - name: Remove the release branch
+        if: steps.bump.outputs.changes == ''
+        run: |
+          # NOTE: nothing is left to release, typically because the `release`
+          # branch was just merged. Remove it, so that a `release` branch on
+          # GitHub always means a release is waiting.
+          if git ls-remote --exit-code --heads origin release >/dev/null; then
+            git push origin --delete release
+          fi

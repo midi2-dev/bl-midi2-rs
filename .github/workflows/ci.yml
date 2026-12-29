@@ -2,9 +2,12 @@ name: ci
 
 on:
   push:
-    branches: [ "main", "develop" ]
+    branches: [ "main" ]
   pull_request:
-    branches: [ "main", "develop" ]
+    branches: [ "main" ]
+  # NOTE: the release workflow runs CI on the `release` branch this way; see
+  # .github/workflows/release.yml.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
