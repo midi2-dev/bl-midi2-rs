@@ -18,6 +18,8 @@ It installs and configures:
 
 * Rust toolchain
 * [pre-commit](https://pre-commit.com)
+* [release-plz](https://release-plz.dev) and [git-cliff](https://git-cliff.org),
+  to preview releases and the changelog
 
 If you use [direnv](https://direnv.net/),
 the `.envrc` enters that shell for you whenever you `cd` into the repo.
@@ -42,6 +44,96 @@ To run every hook over the whole repo:
 ```shell
 > pre-commit run --all-files
 ```
+
+## 🌳 Branching 🌳
+
+The project uses trunk-based development.
+`main` is the trunk and the only long-lived branch.
+
+* Branch off `main`, keep the branch short-lived,
+  and open a PR back into `main`.
+* CI runs on every PR and every push to `main`.
+* `main` should always be releasable:
+  nothing is held back on a separate development branch.
+
+## 🚀 Releases and versions 🚀
+
+Each crate (`midi2` and `midi2_proc`) has its own version,
+and [release-plz](https://release-plz.dev) picks the next one.
+On every push to `main`, the [release workflow](.github/workflows/release.yml)
+rebuilds the `release` branch from `main`, as one commit holding:
+
+* the next version of each crate that changed,
+  and the updated version requirement of `midi2` on `midi2_proc`;
+* the new section of `CHANGELOG.md`;
+* the version in the README's installation snippet.
+
+The workflow also runs CI on the branch.
+When nothing is waiting to be released, it deletes the branch,
+so a `release` branch on GitHub means a release is waiting.
+
+**Merging `release` into `main` is how a release is made, and the only thing that publishes.**
+GitHub Actions can't open pull requests in this organization,
+so a maintainer opens the PR from `release` into `main` by hand.
+The PR stays up to date as `main` moves on.
+When it is merged, the workflow publishes the new versions to crates.io and tags them:
+
+* `midi2` gets a tag `<version>` (for example `0.12.0`, as before)
+  and a GitHub release, whose notes are that version's changelog;
+* `midi2_proc` gets a tag `midi2_proc-v<version>`.
+
+Don't push to the `release` branch:
+the workflow overwrites it on the next push to `main`.
+To choose a bigger bump than the workflow did, mark a commit as breaking (see below).
+`midi2` is bumped whenever `midi2_proc` is,
+so its version is the project's version.
+The settings are in [release-plz.toml](release-plz.toml).
+
+To preview a release locally, without publishing anything:
+
+```shell
+> release-plz update
+```
+
+It writes the version bumps it would make into the working tree;
+discard them afterwards with `git restore .`.
+
+### The changelog
+
+[git-cliff](https://git-cliff.org) writes `CHANGELOG.md`, configured in [cliff.toml](cliff.toml).
+It follows `midi2`'s releases.
+A commit's description becomes its changelog entry, grouped by its type,
+so write it for a midi2 user.
+`chore` and `ci` commits are left out.
+
+To preview the changelog of the changes not yet released:
+
+```shell
+> git cliff --unreleased
+```
+
+Set `GITHUB_TOKEN` to have it list new contributors.
+
+### How commits decide the bumps
+
+release-plz works out each crate's bump from two things, and uses the larger:
+
+* **The commits that touched that crate's files.**
+  A breaking commit (`feat!:`, or a `BREAKING CHANGE:` footer) is a breaking bump,
+  which below 1.0 means the minor version goes up.
+  Any other commit is a patch bump.
+  The scope in `feat(sysex)` is for people reading the history:
+  release-plz goes by the files a commit changed, not by its scope.
+* **[cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks).**
+  It compares `midi2`'s public API with the last published version.
+  If the API broke, the bump becomes breaking even when no commit said so.
+
+Commit with that in mind:
+
+* **Mark with `!` what cargo-semver-checks can't see,** such as a change of behaviour.
+  It does catch an API break that you forgot to mark.
+* **Keep a breaking change in a commit of its own,** touching only the crate it breaks.
+  The `!` applies to every crate the commit touches.
 
 ## 🧱 Building 🧱
 

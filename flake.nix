@@ -52,6 +52,9 @@
               # NOTE: only points the tests at .NET.
               env = { };
             })
+            # Preview releases and the changelog locally; CONTRIBUTING.md says how.
+            pkgs.release-plz
+            pkgs.git-cliff
           ];
 
           shellHook = ''
