@@ -6,17 +6,41 @@ There is not even a definite road map at this point.
 Please utilise the Issues feature on GitHub 
 or open a PR from your own fork to start a discussion ☺️..
 
-## 🪝 Hooks 🪝
+## 🛠️ Setting up 🛠️
 
-It is recommended to use git hooks while developing in this repository.
-The hooks manager (pre-commit) is a python package which needs installing locally.
-The best way to do this is via a virtual environment.
+Please use the provided nix flake for development:
 
 ```shell
-> python3 -m venv .venv
-> source .venv/bin/activate
-> pip install -r requirements.txt
-> ./configure-hooks.sh install
+> nix develop
+```
+
+It installs and configures:
+
+* Rust toolchain
+* [pre-commit](https://pre-commit.com)
+
+If you use [direnv](https://direnv.net/),
+the `.envrc` enters that shell for you whenever you `cd` into the repo.
+Approve it once:
+
+```shell
+> direnv allow
+```
+
+You may add any personal settings in `.envrc.local`, which is ignored from version control.
+
+## 🪝 Hooks 🪝
+
+The repo uses [pre-commit](https://pre-commit.com) to run checks on every commit.
+The Nix dev shell installs the hooks when you enter it, if they are missing.
+The first commit afterwards takes a minute while pre-commit builds the hook environments.
+
+Commit messages must follow [Conventional Commits](https://www.conventionalcommits.org).
+
+To run every hook over the whole repo:
+
+```shell
+> pre-commit run --all-files
 ```
 
 ## 🧱 Building 🧱
