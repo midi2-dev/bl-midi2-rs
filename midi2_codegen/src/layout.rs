@@ -203,8 +203,8 @@ impl Layout<'_> {
             DerivedKind::Union {
                 discriminant,
                 payload,
-                ..
-            } => self.union(discriminant, payload),
+                absent,
+            } => self.union(discriminant, payload, absent.is_some()),
         };
         Property::value(ident(&derived.id), meta_type, ty)
     }
@@ -295,12 +295,23 @@ impl Layout<'_> {
         )
     }
 
-    fn union(&self, discriminant: &str, payload: &str) -> (TokenStream, TokenStream) {
+    /// A tagged union, which is an `Option` if one of its tags means it has
+    /// no value.
+    fn union(
+        &self,
+        discriminant: &str,
+        payload: &str,
+        optional: bool,
+    ) -> (TokenStream, TokenStream) {
         let (tag, payload) = (self.field(discriminant), self.field(payload));
         let FieldKind::Enum(enum_ref) = &tag.kind else {
             panic!("`{}` is an enum", tag.id);
         };
         let ty = bindings::enum_type(enum_ref);
+        let ty = match optional {
+            true => quote! { Option<#ty> },
+            false => ty,
+        };
         let (tag_word, tag_msb, tag_lsb) = ump_position(tag);
         let (word, msb, lsb) = ump_position(payload);
         (
