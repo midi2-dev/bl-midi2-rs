@@ -874,11 +874,11 @@ impl<'a> TryFrom<&'a [u32]> for FlexData<&'a [u32]> {
             0x01_09 => PrimaryPerformerName(
                 primary_performer_name::PrimaryPerformerName::try_from(value)?,
             ),
-            0x01_10 => AccompanyingPerformerName(
+            0x01_0A => AccompanyingPerformerName(
                 accompanying_performer_name::AccompanyingPerformerName::try_from(value)?,
             ),
-            0x01_11 => RecordingDate(recording_date::RecordingDate::try_from(value)?),
-            0x01_12 => RecordingLocation(recording_location::RecordingLocation::try_from(value)?),
+            0x01_0B => RecordingDate(recording_date::RecordingDate::try_from(value)?),
+            0x01_0C => RecordingLocation(recording_location::RecordingLocation::try_from(value)?),
             0x02_00 => UnknownPerformanceText(
                 unknown_performance_text::UnknownPerformanceText::try_from(value)?,
             ),
@@ -1226,6 +1226,40 @@ mod tests {
             FlexData::try_from(&buffer[..]),
             Ok(FlexData::LyricistName(
                 lyricist_name::LyricistName::try_from(&buffer[..]).unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn try_from_accompanying_performer_name() {
+        let buffer = [0xD010_010A, 0x4142_4344, 0x0, 0x0];
+        assert_eq!(
+            FlexData::try_from(&buffer[..]),
+            Ok(FlexData::AccompanyingPerformerName(
+                accompanying_performer_name::AccompanyingPerformerName::try_from(&buffer[..])
+                    .unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn try_from_recording_date() {
+        let buffer = [0xD010_010B, 0x4142_4344, 0x0, 0x0];
+        assert_eq!(
+            FlexData::try_from(&buffer[..]),
+            Ok(FlexData::RecordingDate(
+                recording_date::RecordingDate::try_from(&buffer[..]).unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn try_from_recording_location() {
+        let buffer = [0xD010_010C, 0x4142_4344, 0x0, 0x0];
+        assert_eq!(
+            FlexData::try_from(&buffer[..]),
+            Ok(FlexData::RecordingLocation(
+                recording_location::RecordingLocation::try_from(&buffer[..]).unwrap()
             ))
         );
     }
