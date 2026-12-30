@@ -79,8 +79,10 @@ macro_rules! ux_field_value {
     ($($ty:ident: $primitive:ty),*) => {$(
         impl FieldValue for crate::ux::$ty {
             fn from_bits(bits: u32) -> Self {
-                // NOTE: callers mask `bits` to the field's width first.
-                crate::ux::$ty::new(bits as $primitive)
+                // NOTE: masks to the type, so a field wider than the type reads
+                // its low bits rather than panicking.
+                let max = u32::from(crate::ux::$ty::MAX);
+                crate::ux::$ty::new((bits & max) as $primitive)
             }
             fn to_bits(self) -> u32 {
                 u32::from(self)

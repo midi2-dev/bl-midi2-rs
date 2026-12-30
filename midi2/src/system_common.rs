@@ -20,7 +20,7 @@ mod tune_request {
         Via(system_common::SystemCommon),
         FixedSize,
         MinSizeUmp(1),
-        MinSizeBytes(2)
+        MinSizeBytes(1)
     )]
     struct TuneRequest {
         #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
@@ -310,6 +310,18 @@ fn status<U: crate::buffer::Unit>(buffer: &[U]) -> u8 {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn tune_request_one_byte_is_a_whole_message() {
+        assert!(TuneRequest::try_from(&[0xF6_u8][..]).is_ok());
+    }
+
+    #[test]
+    fn tune_request_data_bytes_are_one_byte() {
+        use crate::Data;
+        let message = TuneRequest::<[u8; 3]>::new();
+        assert_eq!(message.data(), &[0xF6]);
+    }
 
     #[test]
     fn timing_clock_bytes_data() {
