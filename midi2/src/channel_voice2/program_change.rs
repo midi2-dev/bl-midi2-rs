@@ -1,84 +1,8 @@
-use crate::{
-    channel_voice2::UMP_MESSAGE_TYPE,
-    detail::{common_properties, property, schema},
-    ux::{u14, u4, u7},
-};
-
-pub(crate) const STATUS: u8 = 0b1100;
-
-/// MIDI 2.0 Channel Voice Program Change Message
-///
-/// See the [module docs](crate::channel_voice2) for more info.
-#[midi2_proc::generate_message(Via(crate::channel_voice2::ChannelVoice2), FixedSize, MinSizeUmp(2))]
-struct ProgramChange {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(common_properties::ChannelVoiceStatusProperty<STATUS>)]
-    status: (),
-    #[property(common_properties::UmpSchemaProperty<u4, schema::Ump<0x000F_0000, 0x0, 0x0, 0x0>>)]
-    channel: u4,
-    #[property(common_properties::GroupProperty)]
-    group: u4,
-    #[property(common_properties::UmpSchemaProperty<u7, schema::Ump<0x0, 0x7F00_0000, 0x0, 0x0>>)]
-    program: u7,
-    #[property(BankProperty)]
-    bank: Option<u14>,
-}
-
-struct BankProperty;
-
-impl<B: crate::buffer::Ump> property::Property<B> for BankProperty {
-    type Type = Option<u14>;
-}
-
-impl<'a, B: crate::buffer::Ump> property::ReadProperty<'a, B> for BankProperty {
-    fn read(buffer: &'a B) -> Self::Type {
-        use crate::detail::{BitOps, Encode7Bit};
-
-        let data = buffer.buffer();
-        if data[0].bit(31) {
-            // NOTE: `from_u7s` takes the LSB first; the bank MSB is in octet 2.
-            Some(u14::from_u7s(&[data[1].octet(3), data[1].octet(2)]))
-        } else {
-            None
-        }
-    }
-    fn validate(_buffer: &B) -> Result<(), crate::error::InvalidData> {
-        Ok(())
-    }
-}
-
-impl<B: crate::buffer::Ump + crate::buffer::BufferMut> property::WriteProperty<B> for BankProperty {
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
-        Ok(())
-    }
-    fn write(buffer: &mut B, v: Self::Type) {
-        use crate::detail::{BitOps, Encode7Bit};
-
-        let data = buffer.buffer_mut();
-        match v {
-            Some(v) => {
-                let mut u7s = [u7::default(); 2];
-                v.to_u7s(&mut u7s);
-                // NOTE: `to_u7s` writes the LSB first; the bank MSB goes in octet 2.
-                data[1].set_octet(2, u7s[1].into());
-                data[1].set_octet(3, u7s[0].into());
-                data[0].set_bit(31, true);
-            }
-            None => {
-                data[0].set_bit(31, false);
-                data[1].set_word(1, 0x0);
-            }
-        }
-    }
-    fn default() -> Self::Type {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::channel_voice2::ProgramChange;
+    use crate::traits::Data;
+    use crate::ux::*;
     use pretty_assertions::assert_eq;
 
     #[test]
