@@ -21,9 +21,9 @@ struct PerNoteManagement {
     group: u4,
     #[property(common_properties::UmpSchemaProperty<u7, schema::Ump<0x0000_7F00, 0x0, 0x0, 0x0>>)]
     note_number: u7,
-    #[property(common_properties::UmpSchemaProperty<bool, schema::Ump<0x0000_0001, 0x0, 0x0, 0x0>>)]
-    detach: bool,
     #[property(common_properties::UmpSchemaProperty<bool, schema::Ump<0x0000_0002, 0x0, 0x0, 0x0>>)]
+    detach: bool,
+    #[property(common_properties::UmpSchemaProperty<bool, schema::Ump<0x0000_0001, 0x0, 0x0, 0x0>>)]
     reset: bool,
 }
 
@@ -61,6 +61,20 @@ mod tests {
         assert!(PerNoteManagement::try_from(&[0x4BF9_1C03, 0x0][..])
             .unwrap()
             .detach(),);
+    }
+
+    #[test]
+    fn detach_is_bit_1() {
+        let mut message = PerNoteManagement::<[u32; 2]>::new();
+        message.set_detach(true);
+        assert_eq!(message.data()[0] & 0xFF, 0b10);
+    }
+
+    #[test]
+    fn reset_is_bit_0() {
+        let mut message = PerNoteManagement::<[u32; 2]>::new();
+        message.set_reset(true);
+        assert_eq!(message.data()[0] & 0xFF, 0b01);
     }
 
     #[test]
