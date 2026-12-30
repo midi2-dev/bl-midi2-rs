@@ -11,108 +11,21 @@ mod endpoint_name;
 mod function_block_discovery;
 mod function_block_info;
 mod function_block_name;
+mod generated;
 mod packet;
 mod product_instance_id;
 mod start_of_clip;
 mod stream_configuration_notification;
 mod stream_configuration_request;
 
-pub use device_identity::*;
-pub use end_of_clip::*;
-pub use endpoint_discovery::*;
-pub use endpoint_info::*;
-pub use endpoint_name::*;
-pub use function_block_discovery::*;
-pub use function_block_info::*;
-pub use function_block_name::FunctionBlockName;
+pub use generated::*;
 pub use packet::{Format, Packet};
-pub use product_instance_id::*;
-pub use start_of_clip::*;
-pub use stream_configuration_notification::*;
-pub use stream_configuration_request::*;
 
 pub(crate) const UMP_MESSAGE_TYPE: u8 = 0xF;
 const COMPLETE_FORMAT: u8 = 0x0;
 const START_FORMAT: u8 = 0x1;
 const CONTINUE_FORMAT: u8 = 0x2;
 const END_FORMAT: u8 = 0x3;
-
-#[derive(
-    derive_more::From,
-    midi2_proc::Data,
-    midi2_proc::Packets,
-    midi2_proc::RebufferFrom,
-    midi2_proc::TryRebufferFrom,
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-)]
-#[non_exhaustive]
-pub enum UmpStream<B: crate::buffer::Ump> {
-    DeviceIdentity(device_identity::DeviceIdentity<B>),
-    EndOfClip(end_of_clip::EndOfClip<B>),
-    EndpointDiscovery(endpoint_discovery::EndpointDiscovery<B>),
-    EndpointInfo(endpoint_info::EndpointInfo<B>),
-    EndpointName(endpoint_name::EndpointName<B>),
-    FunctionBlockDiscovery(function_block_discovery::FunctionBlockDiscovery<B>),
-    FunctionBlockInfo(function_block_info::FunctionBlockInfo<B>),
-    FunctionBlockName(function_block_name::FunctionBlockName<B>),
-    ProductInstanceId(product_instance_id::ProductInstanceId<B>),
-    StartOfClip(start_of_clip::StartOfClip<B>),
-    StreamConfigurationNotification(
-        stream_configuration_notification::StreamConfigurationNotification<B>,
-    ),
-    StreamConfigurationRequest(stream_configuration_request::StreamConfigurationRequest<B>),
-}
-
-impl<'a> TryFrom<&'a [u32]> for UmpStream<&'a [u32]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(value: &'a [u32]) -> Result<Self, Self::Error> {
-        use UmpStream::*;
-        if value.is_empty() {
-            return Err(crate::error::InvalidData(
-                crate::detail::common_err_strings::ERR_SLICE_TOO_SHORT,
-            ));
-        };
-        Ok(match status_from_buffer(value) {
-            device_identity::STATUS => {
-                DeviceIdentity(device_identity::DeviceIdentity::try_from(value)?)
-            }
-            end_of_clip::STATUS => EndOfClip(end_of_clip::EndOfClip::try_from(value)?),
-            endpoint_discovery::STATUS => {
-                EndpointDiscovery(endpoint_discovery::EndpointDiscovery::try_from(value)?)
-            }
-            endpoint_info::STATUS => EndpointInfo(endpoint_info::EndpointInfo::try_from(value)?),
-            endpoint_name::STATUS => EndpointName(endpoint_name::EndpointName::try_from(value)?),
-            function_block_discovery::STATUS => FunctionBlockDiscovery(
-                function_block_discovery::FunctionBlockDiscovery::try_from(value)?,
-            ),
-            function_block_info::STATUS => {
-                FunctionBlockInfo(function_block_info::FunctionBlockInfo::try_from(value)?)
-            }
-            function_block_name::STATUS => {
-                FunctionBlockName(function_block_name::FunctionBlockName::try_from(value)?)
-            }
-            product_instance_id::STATUS => {
-                ProductInstanceId(product_instance_id::ProductInstanceId::try_from(value)?)
-            }
-            start_of_clip::STATUS => StartOfClip(start_of_clip::StartOfClip::try_from(value)?),
-            stream_configuration_notification::STATUS => StreamConfigurationNotification(
-                stream_configuration_notification::StreamConfigurationNotification::try_from(
-                    value,
-                )?,
-            ),
-            stream_configuration_request::STATUS => StreamConfigurationRequest(
-                stream_configuration_request::StreamConfigurationRequest::try_from(value)?,
-            ),
-            _ => Err(crate::error::InvalidData(
-                "Couldn't interpret flex data status / bank fields",
-            ))?,
-        })
-    }
-}
 
 struct StatusProperty<const STATUS: u16>;
 
@@ -469,7 +382,7 @@ mod tests {
                 ][..]
             ),
             Ok(UmpStream::EndpointName(
-                endpoint_name::EndpointName::try_from(
+                EndpointName::try_from(
                     &[
                         0xF403_5268,
                         0x7974_686D,

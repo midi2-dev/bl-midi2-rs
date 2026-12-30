@@ -44,12 +44,12 @@ where
 }
 
 /// Checks that `buffer` holds a valid value of the property.
-pub fn validate<P, B>(buffer: &B) -> Result<(), crate::error::InvalidData>
+pub fn validate<'a, P, B>(buffer: &B) -> Result<(), crate::error::InvalidData>
 where
-    P: for<'a> ReadProperty<'a, B>,
+    P: ReadProperty<'a, B>,
     B: crate::buffer::Buffer,
 {
-    <P as ReadProperty<'_, B>>::validate(buffer)
+    P::validate(buffer)
 }
 
 /// Reads the property's value from `buffer`.
