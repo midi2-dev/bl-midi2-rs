@@ -15,7 +15,7 @@ arbitrary = { version = "1.0", features = [
 rand = "0.9.1"
 
 [dependencies.midi2]
-path = "../midi2"
+path = "../crates/midi2"
 default-features = false
 features = [
     "std",

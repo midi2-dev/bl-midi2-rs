@@ -158,10 +158,10 @@ with appropriate unit test cases.
 ## 🧬 Regenerating messages 🧬
 
 Every message type is generated from the description of the MIDI 2.0 UMP format in
-[`midi2-spec/ksy`](midi2-spec/ksy), written in [Kaitai Struct](https://kaitai.io).
+[`crates/spec/ksy`](crates/spec/ksy), written in [Kaitai Struct](https://kaitai.io).
 The generated code is checked in, in a `generated.rs` in each message group's module.
 Don't edit those files: change the description, or the generator in
-[`midi2-codegen`](midi2-codegen), and regenerate:
+[`midi2-codegen`](crates/codegen), and regenerate:
 
 ```shell
 > cargo codegen
@@ -170,10 +170,10 @@ Don't edit those files: change the description, or the generator in
 CI fails if a generated file is out of date; `cargo codegen --check` runs the same check.
 
 Rust-specific choices the description leaves out live in
-[`midi2-codegen/src/bindings.rs`](midi2-codegen/src/bindings.rs):
+[`crates/codegen/src/bindings.rs`](crates/codegen/src/bindings.rs):
 the hand-written types and codecs a field uses (text, sysex payloads, controllers, …),
 cargo features, and the traits each group's enum implements.
-[`midi2-spec`'s README](midi2-spec/README.md) documents the description's conventions.
+[`midi2-spec`'s README](crates/spec/README.md) documents the description's conventions.
 
 ## 🌍 A Tour of midi2 🌍 
 

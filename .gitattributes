@@ -1,2 +1,2 @@
 # NOTE: generated from midi2_spec by midi2_codegen; see CONTRIBUTING.md.
-midi2/src/**/generated.rs linguist-generated=true
+crates/midi2/src/**/generated.rs linguist-generated=true
