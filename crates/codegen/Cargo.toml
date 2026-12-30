@@ -7,6 +7,6 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
-midi2-spec = { path = "../midi2-spec" }
+midi2-spec = { path = "../spec" }
 proc-macro2 = "1.0"
 quote = "1.0"

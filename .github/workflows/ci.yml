@@ -47,9 +47,9 @@ jobs:
       - name: Install the Kaitai Struct Python runtime
         run: pip install kaitaistruct==0.11
       - name: Compile the message description with Kaitai
-        run: nix shell nixpkgs#kaitai-struct-compiler -c kaitai-struct-compiler -t python --outdir "$RUNNER_TEMP/ksy" midi2-spec/ksy/ump.ksy
+        run: nix shell nixpkgs#kaitai-struct-compiler -c kaitai-struct-compiler -t python --outdir "$RUNNER_TEMP/ksy" crates/spec/ksy/ump.ksy
       - name: Decode test vectors with the generated parser
-        run: python midi2-spec/tests/kaitai/decode.py "$RUNNER_TEMP/ksy"
+        run: python crates/spec/tests/kaitai/decode.py "$RUNNER_TEMP/ksy"
 
   deny:
     runs-on: ubuntu-24.04
@@ -58,7 +58,7 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check all
-          manifest-path: midi2/Cargo.toml
+          manifest-path: crates/midi2/Cargo.toml
 
   clippy:
     runs-on: ubuntu-latest
