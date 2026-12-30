@@ -25,7 +25,16 @@ jobs:
     - name: Run no features
       run: cargo test --all-targets --verbose --no-default-features
     - name: Test the message description
-      run: cargo test -p midi2_spec --all-targets --verbose
+      run: cargo test -p midi2-spec --all-targets --verbose
+
+  codegen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rustfmt
+        run: rustup component add rustfmt
+      - name: Check the generated message code is up to date
+        run: cargo codegen --check
 
   kaitai:
     runs-on: ubuntu-latest
@@ -38,9 +47,9 @@ jobs:
       - name: Install the Kaitai Struct Python runtime
         run: pip install kaitaistruct==0.11
       - name: Compile the message description with Kaitai
-        run: nix shell nixpkgs#kaitai-struct-compiler -c kaitai-struct-compiler -t python --outdir "$RUNNER_TEMP/ksy" midi2_spec/ksy/ump.ksy
+        run: nix shell nixpkgs#kaitai-struct-compiler -c kaitai-struct-compiler -t python --outdir "$RUNNER_TEMP/ksy" midi2-spec/ksy/ump.ksy
       - name: Decode test vectors with the generated parser
-        run: python midi2_spec/tests/kaitai/decode.py "$RUNNER_TEMP/ksy"
+        run: python midi2-spec/tests/kaitai/decode.py "$RUNNER_TEMP/ksy"
 
   deny:
     runs-on: ubuntu-24.04

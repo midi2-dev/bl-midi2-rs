@@ -22,7 +22,7 @@ pub fn message_def(spec: &Spec, group: &Group, message: &Message) -> MessageDef 
             message,
         }
         .properties(),
-        Size::Repeated { .. } => bindings::repeated_properties(spec, group, message),
+        Size::Repeated { .. } => bindings::repeated_properties(group, message),
     };
     MessageDef {
         ident: type_ident(&message.id),
@@ -331,7 +331,9 @@ fn constant_error(id: &str) -> proc_macro2::Ident {
         "status_bank" => "BankError",
         "format" => "FormatError",
         "address" => "AddressError",
-        _ => "ConstantFieldError",
+        other => {
+            panic!("No ConstantError for constant field `{other}`: add one to midi2's fields.rs")
+        }
     };
     ident(error)
 }

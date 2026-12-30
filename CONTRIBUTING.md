@@ -58,13 +58,13 @@ The project uses trunk-based development.
 
 ## 🚀 Releases and versions 🚀
 
-Each crate (`midi2` and `midi2_proc`) has its own version,
+Each published crate (`midi2` and `midi2-spec`) has its own version,
 and [release-plz](https://release-plz.dev) picks the next one.
+`midi2-codegen` isn't published.
 On every push to `main`, the [release workflow](.github/workflows/release.yml)
 rebuilds the `release` branch from `main`, as one commit holding:
 
-* the next version of each crate that changed,
-  and the updated version requirement of `midi2` on `midi2_proc`;
+* the next version of each crate that changed;
 * the new section of `CHANGELOG.md`;
 * the version in the README's installation snippet.
 
@@ -80,13 +80,12 @@ When it is merged, the workflow publishes the new versions to crates.io and tags
 
 * `midi2` gets a tag `<version>` (for example `0.12.0`, as before)
   and a GitHub release, whose notes are that version's changelog;
-* `midi2_proc` gets a tag `midi2_proc-v<version>`.
+* `midi2-spec` gets a tag `midi2-spec-v<version>`.
 
 Don't push to the `release` branch:
 the workflow overwrites it on the next push to `main`.
 To choose a bigger bump than the workflow did, mark a commit as breaking (see below).
-`midi2` is bumped whenever `midi2_proc` is,
-so its version is the project's version.
+`midi2`'s version is the project's version.
 The settings are in [release-plz.toml](release-plz.toml).
 
 To preview a release locally, without publishing anything:
@@ -155,6 +154,26 @@ with appropriate unit test cases.
 ```shell
 > cargo test --all --all-features
 ```
+
+## 🧬 Regenerating messages 🧬
+
+Every message type is generated from the description of the MIDI 2.0 UMP format in
+[`midi2-spec/ksy`](midi2-spec/ksy), written in [Kaitai Struct](https://kaitai.io).
+The generated code is checked in, in a `generated.rs` in each message group's module.
+Don't edit those files: change the description, or the generator in
+[`midi2-codegen`](midi2-codegen), and regenerate:
+
+```shell
+> cargo codegen
+```
+
+CI fails if a generated file is out of date; `cargo codegen --check` runs the same check.
+
+Rust-specific choices the description leaves out live in
+[`midi2-codegen/src/bindings.rs`](midi2-codegen/src/bindings.rs):
+the hand-written types and codecs a field uses (text, sysex payloads, controllers, …),
+cargo features, and the traits each group's enum implements.
+[`midi2-spec`'s README](midi2-spec/README.md) documents the description's conventions.
 
 ## 🌍 A Tour of midi2 🌍 
 

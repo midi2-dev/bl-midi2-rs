@@ -9,8 +9,6 @@ extern crate std;
 pub mod channel_voice1;
 #[cfg(feature = "channel-voice2")]
 pub mod channel_voice2;
-#[cfg(feature = "ci")]
-pub mod ci;
 #[cfg(feature = "flex-data")]
 pub mod flex_data;
 #[cfg(feature = "sysex7")]
@@ -30,7 +28,6 @@ pub mod error;
 #[cfg(any(
     feature = "channel-voice1",
     feature = "channel-voice2",
-    feature = "ci",
     feature = "flex-data",
     feature = "sysex7",
     feature = "sysex8",
@@ -42,7 +39,6 @@ mod message;
 #[cfg(any(
     feature = "channel-voice1",
     feature = "channel-voice2",
-    feature = "ci",
     feature = "flex-data",
     feature = "sysex7",
     feature = "sysex8",
@@ -54,7 +50,6 @@ mod packet;
 #[cfg(any(
     feature = "channel-voice1",
     feature = "channel-voice2",
-    feature = "ci",
     feature = "flex-data",
     feature = "sysex7",
     feature = "sysex8",
@@ -72,7 +67,6 @@ pub use ux;
 #[cfg(any(
     feature = "channel-voice1",
     feature = "channel-voice2",
-    feature = "ci",
     feature = "flex-data",
     feature = "sysex7",
     feature = "sysex8",
@@ -84,7 +78,6 @@ pub use message::*;
 #[cfg(any(
     feature = "channel-voice1",
     feature = "channel-voice2",
-    feature = "ci",
     feature = "flex-data",
     feature = "sysex7",
     feature = "sysex8",

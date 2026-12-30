@@ -23,6 +23,8 @@ Please refer to the [CONTRIBUTING.md](CONTRIBUTING.md)
 ## Strongly Typed Message Wrappers
 
 A strongly typed message wrapper is provided for every message in the MIDI 2.0 specification.
+The wrappers are generated from [midi2-spec](https://crates.io/crates/midi2-spec),
+a language-agnostic description of the UMP format in [Kaitai Struct](https://kaitai.io).
 
 
 ```rust
@@ -287,4 +289,3 @@ Here's a list of available features:
   - **sysex8** - Include message wrappers for the MIDI 2.0 System Exclusive 8bit message type.
   - **system-common** - Include message wrappers for the MIDI 2.0 System Common / System Real Time message type.
   - **ump-stream** - Include message wrappers for the MIDI 2.0 Ump Stream message type.
-  - **ci** — 🚧 WIP 🚧

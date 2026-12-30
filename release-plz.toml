@@ -7,7 +7,7 @@
 # so that the changelog keeps its existing format and history.
 changelog_update = false
 # NOTE: the workflow creates midi2's GitHub release itself, with git-cliff's
-# notes. midi2_proc is internal and gets no GitHub release.
+# notes. midi2-spec gets no GitHub release.
 git_release_enable = false
 # NOTE: publish only when the `release` branch is merged into `main`, not
 # whenever a push to `main` leaves a version that isn't on crates.io yet.
@@ -26,9 +26,10 @@ name = "midi2"
 git_tag_name = "{{ version }}"
 
 [[package]]
-name = "midi2_proc"
-git_tag_name = "midi2_proc-v{{ version }}"
-# NOTE: midi2_proc is a proc-macro crate whose only consumer is midi2, so its
-# API has no semver promise to check. A change to the macros' output that
-# breaks midi2's API is caught by midi2's own check.
-semver_check = false
+name = "midi2-spec"
+git_tag_name = "midi2-spec-v{{ version }}"
+
+[[package]]
+name = "midi2-codegen"
+# NOTE: the generator is a development tool, never published.
+release = false

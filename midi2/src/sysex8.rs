@@ -1,7 +1,7 @@
 use crate::{
     buffer::SpecialiseU32,
     detail::{helpers as message_helpers, BitOps},
-    traits::{BufferAccess, Data, Sysex, SysexInternal},
+    traits::{Data, Sysex, SysexInternal},
     ux,
 };
 
@@ -374,7 +374,7 @@ impl<B: crate::buffer::Ump> Sysex<B> for Sysex8<B> {
         // can't assume a compact payload here:
         // linear complexity
 
-        let buffer = self.buffer_access_mut().buffer_mut();
+        let buffer = self.0.buffer_mut();
         let mut packet_index = 0;
 
         loop {
@@ -451,7 +451,7 @@ impl<B: crate::buffer::Ump> SysexInternal<B> for Sysex8<B> {
     {
         debug_assert!(is_compact(self));
         let payload_size = self.payload_size();
-        let buffer = self.buffer_access_mut().buffer_mut();
+        let buffer = self.0.buffer_mut();
         let index = |payload_index| {
             let byte_index = payload_index + 3 * (1 + payload_index / 13);
             (byte_index / 4, byte_index % 4)
@@ -602,10 +602,10 @@ fn is_compact<B: crate::buffer::Buffer<Unit = u32>>(sysex: &Sysex8<B>) -> bool {
 // move the payload bytes in-place so that they maximally fill the
 // underlying buffer
 fn compact<B: crate::buffer::Buffer<Unit = u32> + crate::buffer::BufferMut>(sysex: &mut Sysex8<B>) {
-    use crate::{detail::BitOps, BufferAccess};
+    use crate::detail::BitOps;
 
     let payload_size = sysex.payload_size();
-    let buffer = sysex.buffer_access_mut().buffer_mut();
+    let buffer = sysex.0.buffer_mut();
     let mut src_packet_index: usize = 0;
     let mut dst_packet_index = 0;
     let mut dst_payload_index = 0;

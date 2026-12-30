@@ -11,9 +11,6 @@
 //! encoding. Fields with algorithmic encodings (text, sysex payloads, …) use
 //! hand-written properties instead.
 
-// TODO: remove once the generated message code uses these fields.
-#![allow(dead_code)]
-
 use crate::{
     buffer::{
         Buffer, BufferMut, SpecialiseU32, SpecialiseU8, UnitPrivate, UNIT_ID_U32, UNIT_ID_U8,
@@ -615,7 +612,6 @@ constant_errors!(
     BankError: "Incorrect message bank",
     FormatError: "Incorrect message format",
     AddressError: "Incorrect address field",
-    ConstantFieldError: "Incorrect constant field",
 );
 
 /// A field of the UMP form of a message that always holds `VALUE`.

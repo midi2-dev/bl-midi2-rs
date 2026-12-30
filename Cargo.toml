@@ -1,5 +1,5 @@
 [workspace]
-members = ["midi2", "midi2_codegen", "midi2_proc", "midi2_spec", "examples/*", "fuzz"]
+members = ["midi2", "midi2-codegen", "midi2-spec", "examples/*", "fuzz"]
 default-members = ["midi2"]
 resolver = "2"
 

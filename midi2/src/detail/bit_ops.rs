@@ -1,8 +1,6 @@
 use ux::*;
 
 pub trait BitOps {
-    fn bit(&self, index: usize) -> bool;
-    fn set_bit(&mut self, index: usize, v: bool) -> &mut Self;
     fn crumb(&self, index: usize) -> u2;
     fn set_crumb(&mut self, index: usize, v: u2) -> &mut Self;
     fn nibble(&self, index: usize) -> u4;
@@ -16,20 +14,6 @@ pub trait BitOps {
 }
 
 impl BitOps for u32 {
-    fn bit(&self, index: usize) -> bool {
-        assert!(index < 32);
-        (self >> (31 - index)) & 0b1 != 0
-    }
-
-    fn set_bit(&mut self, index: usize, v: bool) -> &mut Self {
-        assert!(index < 32);
-        let v = u32::from(v);
-        let shift = 31 - index;
-        *self &= !(0b1 << shift);
-        *self |= v << shift;
-        self
-    }
-
     fn crumb(&self, index: usize) -> u2 {
         assert!(index < 16);
         ((self >> (30 - index * 2)) & 0b11).try_into().unwrap()
@@ -97,18 +81,6 @@ impl BitOps for u32 {
 }
 
 impl BitOps for u7 {
-    fn bit(&self, index: usize) -> bool {
-        assert!(index < 7);
-        (*self >> (6 - index)) & u7::new(0b1) != u7::new(0)
-    }
-    fn set_bit(&mut self, index: usize, v: bool) -> &mut Self {
-        assert!(index < 7);
-        let v = if v { u7::new(1) } else { u7::new(0) };
-        let shift = 6 - index;
-        *self &= !(u7::new(1) << shift);
-        *self |= v << shift;
-        self
-    }
     fn crumb(&self, _index: usize) -> u2 {
         todo!()
     }
@@ -142,18 +114,6 @@ impl BitOps for u7 {
 }
 
 impl BitOps for u8 {
-    fn bit(&self, index: usize) -> bool {
-        assert!(index < 8);
-        (self >> (7 - index)) & 0b1 != 0
-    }
-    fn set_bit(&mut self, index: usize, v: bool) -> &mut Self {
-        assert!(index < 8);
-        let v = u8::from(v);
-        let shift = 7 - index;
-        *self &= !(0b1 << shift);
-        *self |= v << shift;
-        self
-    }
     fn crumb(&self, _index: usize) -> u2 {
         todo!()
     }
@@ -201,41 +161,6 @@ mod tests_u8 {
     use super::*;
 
     #[test]
-    fn bit() {
-        let p = 0b1000_0010_u8;
-        assert!(p.bit(0));
-        assert!(!p.bit(1));
-        assert!(p.bit(6));
-        assert!(!p.bit(7));
-    }
-
-    #[test]
-    fn set_bit() {
-        assert_eq!(0b1000_0000_u8.set_bit(0, false), &0x0,);
-        assert_eq!(0x0_u8.set_bit(0, true), &0b1000_0000,);
-        assert_eq!(0x0_u8.set_bit(4, true), &0b0000_1000,);
-    }
-
-    #[test]
-    fn bit_u7() {
-        let p = u7::new(0b1000010);
-        assert!(p.bit(0));
-        assert!(!p.bit(1));
-        assert!(!p.bit(2));
-        assert!(!p.bit(3));
-        assert!(!p.bit(4));
-        assert!(p.bit(5));
-        assert!(!p.bit(6));
-    }
-
-    #[test]
-    fn set_bit_u7() {
-        assert_eq!(u7::new(0b1000000).set_bit(0, false), &u7::new(0x0));
-        assert_eq!(u7::new(0x0).set_bit(0, true), &u7::new(0b1000000));
-        assert_eq!(u7::new(0x0).set_bit(4, true), &u7::new(0b0000100));
-    }
-
-    #[test]
     fn nibble() {
         let p = 0xAB_u8;
         assert_eq!(p.nibble(0), u4::new(0xA));
@@ -271,27 +196,6 @@ mod tests_u8 {
 #[cfg(test)]
 mod tests_u32 {
     use super::*;
-
-    #[test]
-    fn bit() {
-        let p = 0b1000_0000_0000_0000_0000_0000_0000_0010_u32;
-        assert!(p.bit(0));
-        assert!(!p.bit(1));
-        assert!(p.bit(30));
-        assert!(!p.bit(31));
-    }
-
-    #[test]
-    fn set_bit() {
-        assert_eq!(
-            0x0_u32.set_bit(0, true),
-            &0b1000_0000_0000_0000_0000_0000_0000_0000_u32,
-        );
-        assert_eq!(
-            0x0_u32.set_bit(10, true),
-            &0b0000_0000_0010_0000_0000_0000_0000_0000,
-        );
-    }
 
     #[test]
     fn crumb() {

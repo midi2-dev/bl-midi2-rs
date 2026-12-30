@@ -9,18 +9,6 @@ impl core::fmt::Debug for Packet {
     }
 }
 
-impl crate::traits::BufferAccess<[u32; 4]> for Packet {
-    fn buffer_access(&self) -> &[u32; 4] {
-        &self.0
-    }
-    fn buffer_access_mut(&mut self) -> &mut [u32; 4]
-    where
-        [u32; 4]: crate::buffer::BufferMut,
-    {
-        &mut self.0
-    }
-}
-
 impl<'a> core::convert::TryFrom<&'a [u32]> for Packet {
     type Error = error::InvalidData;
     fn try_from(data: &'a [u32]) -> Result<Self, Self::Error> {
