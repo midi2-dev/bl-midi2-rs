@@ -76,7 +76,8 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::
             0,
             match v {
                 SharpsFlats::Sharps(v) => u4::from(v),
-                SharpsFlats::Flats(v) => u4::new((!u8::from(v) & 0b0000_1111) + 1),
+                // NOTE: a 4-bit two's complement negation, so `Flats(0)` encodes as 0.
+                SharpsFlats::Flats(v) => u4::new(16_u8.wrapping_sub(u8::from(v)) & 0b0000_1111),
                 SharpsFlats::NonStandard => u4::new(0x8),
             },
         );
@@ -117,6 +118,20 @@ mod tests {
             message,
             SetKeySignature([0xD410_0005, 0xB400_0000, 0x0, 0x0,]),
         );
+    }
+
+    #[test]
+    fn set_zero_flats() {
+        let mut message = SetKeySignature::<[u32; 4]>::new();
+        message.set_sharps_flats(SharpsFlats::Flats(u3::new(0)));
+        assert_eq!(message.data()[1], 0x0300_0000);
+    }
+
+    #[test]
+    fn set_seven_flats() {
+        let mut message = SetKeySignature::<[u32; 4]>::new();
+        message.set_sharps_flats(SharpsFlats::Flats(u3::new(7)));
+        assert_eq!(message.data()[1], 0x9300_0000);
     }
 
     #[test]
