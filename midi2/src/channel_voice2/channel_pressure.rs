@@ -1,7 +1,7 @@
 use crate::{
     channel_voice2::UMP_MESSAGE_TYPE,
     detail::{common_properties, schema},
-    ux::{u4, u7},
+    ux::u4,
 };
 
 pub(crate) const STATUS: u8 = 0b1101;
@@ -19,10 +19,6 @@ struct ChannelPressure {
     channel: u4,
     #[property(common_properties::GroupProperty)]
     group: u4,
-    #[property(common_properties::UmpSchemaProperty<u7, schema::Ump<0x0000_7F00, 0x0, 0x0, 0x0>>)]
-    bank: u7,
-    #[property(common_properties::UmpSchemaProperty<u7, schema::Ump<0x0000_007F, 0x0, 0x0, 0x0>>)]
-    index: u7,
     #[property(common_properties::UmpSchemaProperty<u32, schema::Ump<0x0000_0000, 0xFFFF_FFFF, 0x0, 0x0>>)]
     channel_pressure_data: u32,
 }
