@@ -1,38 +1,20 @@
 use crate::{
-    detail::{common_properties, helpers as message_helpers, BitOps},
-    traits::{Sysex, SysexInternal},
+    buffer::SpecialiseU32,
+    detail::{helpers as message_helpers, BitOps},
+    traits::{BufferAccess, Data, Sysex, SysexInternal},
     ux,
 };
 
+mod generated;
 mod packet;
 
+pub use generated::*;
 pub use packet::Packet;
 
 pub(crate) const UMP_MESSAGE_TYPE: u8 = 0x5;
 
 const ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES: &str = "Invalid number of payload bytes in packet";
 const ERR_INCONSISTENT_STREAM_ID: &str = "Inconsistent stream id fields across packets";
-
-#[midi2_proc::generate_message(MinSizeUmp(4))]
-/// A semantic wrapper type around MIDI 2.0 System Exclusive 8bit data.
-/// See the [module docs](crate::sysex8) for more detailed info
-struct Sysex8 {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(ConsistentStatuses)]
-    #[readonly]
-    consistent_statuses: (),
-    #[property(ValidPacketSizes)]
-    valid_packet_sizes: (),
-    #[property(GroupProperty)]
-    group: crate::ux::u4,
-    #[property(StreamIdProperty)]
-    stream_id: u8,
-    #[property(SysexPayloadPlaceholder)]
-    #[readonly]
-    #[writeonly]
-    sysex_payload: (),
-}
 
 struct ConsistentStatuses;
 

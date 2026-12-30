@@ -1,38 +1,19 @@
 #![doc = include_str!("sysex7/README.md")]
 
 use crate::{
+    buffer::{SpecialiseU32, SpecialiseU8},
     detail::{common_properties, helpers as message_helpers, BitOps},
-    traits::{Sysex, SysexInternal},
+    traits::{BufferAccess, Data, Sysex, SysexInternal},
     ux::{self, u7},
 };
 
+mod generated;
 mod packet;
 
+pub use generated::*;
 pub use packet::Packet;
 
 pub(crate) const UMP_MESSAGE_TYPE: u8 = 0x3;
-
-#[midi2_proc::generate_message(MinSizeUmp(2), MinSizeBytes(2))]
-/// A semantic wrapper type around MIDI System Exclusive 7bit data.
-/// See the [module docs](crate::sysex7) for more detailed info
-struct Sysex7 {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(Sysex7BytesBeginByte)]
-    bytes_begin_byte: (),
-    #[property(Sysex7BytesEndByte)]
-    bytes_end_byte: (),
-    #[property(ConsistentStatuses)]
-    consistent_statuses: (),
-    #[property(ValidPacketSizes)]
-    valid_packet_sizes: (),
-    #[property(GroupProperty)]
-    group: crate::ux::u4,
-    #[property(SysexPayloadPlaceholder)]
-    #[readonly]
-    #[writeonly]
-    sysex_payload: (),
-}
 
 const ERR_NO_BEGIN_BYTE: &str = "Sysex messages should begin 0xF0";
 const ERR_NO_END_BYTE: &str = "Sysex messages should end 0xF7";
