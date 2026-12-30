@@ -1,4 +1,4 @@
-# midi2_spec
+# midi2-spec
 
 A language-agnostic description of every MIDI 2.0 Universal MIDI Packet (UMP)
 message, written in [Kaitai Struct](https://kaitai.io) (`.ksy`).
@@ -32,8 +32,8 @@ reflection, or the parsers Kaitai's own compiler generates.
 Not yet described: the Mixed Data Set message (M2-104-UM §7.9), and the 0xF
 "abort" byte count of System Exclusive 8 (M2-104-UM §7.8.1).
 
-From Rust, `midi2_spec::FILES` holds every file's contents. With the default
-`model` feature, `midi2_spec::load()` loads them into a normalized model with
+From Rust, `midi2-spec::FILES` holds every file's contents. With the default
+`model` feature, `midi2-spec::load()` loads them into a normalized model with
 every field's position resolved, and checks the profile below.
 
 ## Using the files with Kaitai

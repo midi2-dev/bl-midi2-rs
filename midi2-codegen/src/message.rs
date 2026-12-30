@@ -28,7 +28,6 @@ pub fn generate(def: &MessageDef) -> TokenStream {
     tokens.extend(accessors(def));
     tokens.extend(data_impl(def));
     tokens.extend(min_size_impl(def));
-    tokens.extend(buffer_access_impl(def));
     tokens.extend(try_from_slice_impl(def));
     tokens.extend(rebuffer_impls(def));
     tokens.extend(constructors(def));
@@ -190,24 +189,6 @@ fn min_size_impl(def: &MessageDef) -> TokenStream {
     quote! {
         impl<B: #constraint> crate::traits::MinSize<B> for #ident<B> {
             const MIN_SIZE: usize = #body;
-        }
-    }
-}
-
-fn buffer_access_impl(def: &MessageDef) -> TokenStream {
-    let ident = &def.ident;
-    let constraint = constraint(def);
-    quote! {
-        impl<B: #constraint> crate::traits::BufferAccess<B> for #ident<B> {
-            fn buffer_access(&self) -> &B {
-                &self.0
-            }
-            fn buffer_access_mut(&mut self) -> &mut B
-            where
-                B: crate::buffer::BufferMut,
-            {
-                &mut self.0
-            }
         }
     }
 }

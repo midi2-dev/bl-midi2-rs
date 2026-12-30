@@ -1,5 +1,5 @@
 [package]
-name = "midi2_spec"
+name = "midi2-spec"
 version = "0.1.0"
 description = "A language-agnostic Kaitai Struct description of the MIDI 2.0 Universal MIDI Packet messages."
 edition = "2021"

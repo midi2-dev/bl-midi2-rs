@@ -102,7 +102,7 @@ jobs:
           before=$(versions)
           release-plz update
           after=$(versions)
-          # NOTE: e.g. "midi2 0.12.0, midi2_proc 0.11.2".
+          # NOTE: e.g. "midi2 0.12.0, midi2-spec 0.1.0".
           changes=$(jq -rn --argjson a "$before" --argjson b "$after" \
             '[$b | to_entries[] | select($a[.key] != .value) | "\(.key) \(.value)"] | join(", ")')
           echo "changes=$changes" >> "$GITHUB_OUTPUT"

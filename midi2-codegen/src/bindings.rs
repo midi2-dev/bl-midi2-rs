@@ -3,7 +3,7 @@
 //! each aggregate enum implements.
 
 use crate::{naming::ident, property::Property};
-use midi2_spec::model::{EnumRef, Group, Literal, Message, Spec};
+use midi2_spec::model::{EnumRef, Group, Literal, Message};
 use proc_macro2::TokenStream;
 use quote::quote;
 
@@ -207,12 +207,12 @@ pub fn property_override(group: &str, message: &str, id: &str) -> Option<Propert
 
 /// The properties of a repeated message. Their checks span every packet, so
 /// they are hand-written rather than derived from one packet's layout.
-pub fn repeated_properties(spec: &Spec, group: &Group, message: &Message) -> Vec<Property> {
+pub fn repeated_properties(group: &Group, message: &Message) -> Vec<Property> {
     match group.id.as_str() {
-        "flex_data" => flex_text_properties(spec, message),
+        "flex_data" => flex_text_properties(message),
         "ump_stream" => ump_stream_text_properties(message),
-        "sysex7" => sysex7_properties(),
-        "sysex8" => sysex8_properties(),
+        "sysex7" => sysex7_properties(message),
+        "sysex8" => sysex8_properties(message),
         other => panic!("No properties for repeated messages of `{other}`"),
     }
 }
@@ -228,6 +228,12 @@ fn constant(message: &Message, id: &str) -> u64 {
 /// An unsuffixed integer literal token.
 fn literal(value: u64) -> proc_macro2::Literal {
     proc_macro2::Literal::u64_unsuffixed(value)
+}
+
+/// The UMP message type field, a constant 4 bits at the top of the first word.
+fn message_type(message: &Message) -> TokenStream {
+    let value = literal(constant(message, "message_type"));
+    quote! { Constant<MessageTypeError, 0, 31, 28, #value> }
 }
 
 /// A read-only property.
@@ -274,14 +280,11 @@ fn text_properties(
     ]
 }
 
-fn flex_text_properties(_spec: &Spec, message: &Message) -> Vec<Property> {
+fn flex_text_properties(message: &Message) -> Vec<Property> {
     let bank = literal(constant(message, "status_bank"));
     let status = literal(constant(message, "status"));
     let mut properties = vec![
-        Property::constant(
-            ident("ump_type"),
-            quote! { crate::detail::common_properties::UmpMessageTypeProperty<{ crate::flex_data::UMP_MESSAGE_TYPE }> },
-        ),
+        Property::constant(ident("ump_type"), message_type(message)),
         Property::value(
             ident("group"),
             quote! { crate::flex_data::GroupProperty },
@@ -323,10 +326,7 @@ fn flex_text_properties(_spec: &Spec, message: &Message) -> Vec<Property> {
 fn ump_stream_text_properties(message: &Message) -> Vec<Property> {
     let status = literal(constant(message, "status"));
     let mut properties = vec![
-        Property::constant(
-            ident("ump_type"),
-            quote! { crate::detail::common_properties::UmpMessageTypeProperty<{ crate::ump_stream::UMP_MESSAGE_TYPE }> },
-        ),
+        Property::constant(ident("ump_type"), message_type(message)),
         Property::constant(
             ident("status"),
             quote! { crate::ump_stream::StatusProperty<#status> },
@@ -380,12 +380,9 @@ fn sysex_payload(meta_type: TokenStream) -> Property {
     }
 }
 
-fn sysex7_properties() -> Vec<Property> {
+fn sysex7_properties(message: &Message) -> Vec<Property> {
     vec![
-        Property::constant(
-            ident("ump_type"),
-            quote! { crate::detail::common_properties::UmpMessageTypeProperty<{ crate::sysex7::UMP_MESSAGE_TYPE }> },
-        ),
+        Property::constant(ident("ump_type"), message_type(message)),
         Property::constant(
             ident("bytes_begin_byte"),
             quote! { crate::sysex7::Sysex7BytesBeginByte },
@@ -411,12 +408,9 @@ fn sysex7_properties() -> Vec<Property> {
     ]
 }
 
-fn sysex8_properties() -> Vec<Property> {
+fn sysex8_properties(message: &Message) -> Vec<Property> {
     vec![
-        Property::constant(
-            ident("ump_type"),
-            quote! { crate::detail::common_properties::UmpMessageTypeProperty<{ crate::sysex8::UMP_MESSAGE_TYPE }> },
-        ),
+        Property::constant(ident("ump_type"), message_type(message)),
         readonly_constant(
             "consistent_statuses",
             quote! { crate::sysex8::ConsistentStatuses },

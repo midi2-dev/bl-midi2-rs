@@ -55,7 +55,7 @@
             # Preview releases and the changelog locally; CONTRIBUTING.md says how.
             pkgs.release-plz
             pkgs.git-cliff
-            # Compiles midi2_spec's Kaitai Struct files, to check they are standard .ksy.
+            # Compiles midi2-spec's Kaitai Struct files, to check they are standard .ksy.
             pkgs.kaitai-struct-compiler
           ];
 

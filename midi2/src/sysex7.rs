@@ -2,8 +2,8 @@
 
 use crate::{
     buffer::{SpecialiseU32, SpecialiseU8},
-    detail::{common_properties, helpers as message_helpers, BitOps},
-    traits::{BufferAccess, Data, Sysex, SysexInternal},
+    detail::{helpers as message_helpers, BitOps},
+    traits::{Data, Sysex, SysexInternal},
     ux::{self, u7},
 };
 
@@ -384,7 +384,8 @@ fn convert_generated_properties<
     buffer_a: &A,
     buffer_b: &mut B,
 ) {
-    type MessageType = common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>;
+    type MessageType =
+        crate::detail::fields::Constant<crate::detail::fields::MessageTypeError, 0, 31, 28, 0x3>;
     <MessageType as crate::detail::property::WriteProperty<B>>::write(buffer_b, ());
     <Sysex7BytesBeginByte as crate::detail::property::WriteProperty<B>>::write(buffer_b, ());
     <Sysex7BytesEndByte as crate::detail::property::WriteProperty<B>>::write(buffer_b, ());
@@ -462,13 +463,13 @@ impl<B: crate::buffer::Buffer> Sysex<B> for Sysex7<B> {
     {
         match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
             crate::buffer::UNIT_ID_U8 => {
-                let buffer = self.buffer_access_mut().specialise_u8_mut();
+                let buffer = self.0.specialise_u8_mut();
                 buffer[index + 1].set_septet(0, byte);
             }
             crate::buffer::UNIT_ID_U32 => {
                 // can't assume a compact payload here:
                 // linear complexity
-                let buffer = self.buffer_access_mut().specialise_u32_mut();
+                let buffer = self.0.specialise_u32_mut();
                 let mut packet_index = 0;
                 loop {
                     let sz = (u8::from(buffer[packet_index * 2].nibble(3))) as usize;
@@ -594,7 +595,7 @@ impl<B: crate::buffer::Buffer> SysexInternal<B> for Sysex7<B> {
         match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
             crate::buffer::UNIT_ID_U8 => {
                 let payload_size = self.payload_size();
-                let buffer = self.buffer_access_mut().specialise_u8_mut();
+                let buffer = self.0.specialise_u8_mut();
                 match to.cmp(&tail) {
                     core::cmp::Ordering::Greater => {
                         let d = payload_size.saturating_sub(to);
@@ -608,7 +609,7 @@ impl<B: crate::buffer::Buffer> SysexInternal<B> for Sysex7<B> {
             }
             crate::buffer::UNIT_ID_U32 => {
                 let payload_size = self.payload_size();
-                let buffer = self.buffer_access_mut().specialise_u32_mut();
+                let buffer = self.0.specialise_u32_mut();
                 let index = |payload_index| {
                     let byte_index = payload_index + 2 * (1 + payload_index / 6);
                     (byte_index / 4, byte_index % 4)
@@ -683,10 +684,10 @@ fn compact<B: crate::buffer::Buffer + crate::buffer::BufferMut>(sysex: &mut Syse
         return;
     }
 
-    use crate::{detail::BitOps, BufferAccess};
+    use crate::detail::BitOps;
 
     let payload_size = sysex.payload_size();
-    let buffer = sysex.buffer_access_mut().specialise_u32_mut();
+    let buffer = sysex.0.specialise_u32_mut();
     let mut src_packet_index: usize = 0;
     let mut dst_packet_index = 0;
     let mut dst_payload_index = 0;

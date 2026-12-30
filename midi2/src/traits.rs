@@ -720,14 +720,3 @@ impl<const SIZE: usize, B: Buffer, M: MinSize<B>> ArraySizeValid<SIZE, B> for M 
 pub(crate) trait Size<B: Buffer> {
     fn size(&self) -> usize;
 }
-
-// Note: not to be used lightly.
-// Each use of this is a break of the incapsulation
-// of the message type. It's here primarily to allow
-// CI messages super powers of their backing sysex7 messages.
-pub(crate) trait BufferAccess<B: Buffer> {
-    fn buffer_access(&self) -> &B;
-    fn buffer_access_mut(&mut self) -> &mut B
-    where
-        B: BufferMut;
-}
