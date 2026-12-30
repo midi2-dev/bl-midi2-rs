@@ -1,9 +1,8 @@
 #![doc = include_str!("channel_voice1/README.md")]
 
-use crate::detail::BitOps;
-
 mod channel_pressure;
 mod control_change;
+mod generated;
 mod key_pressure;
 mod note_off;
 mod note_on;
@@ -11,81 +10,10 @@ mod packet;
 mod pitch_bend;
 mod program_change;
 
-pub use channel_pressure::*;
-pub use control_change::*;
-pub use key_pressure::*;
-pub use note_off::*;
-pub use note_on::*;
+pub use generated::*;
 pub use packet::Packet;
-pub use pitch_bend::*;
-pub use program_change::*;
 
 pub(crate) const UMP_MESSAGE_TYPE: u8 = 0x2;
-
-#[derive(
-    derive_more::From,
-    midi2_proc::Data,
-    midi2_proc::Packets,
-    midi2_proc::Channeled,
-    midi2_proc::Grouped,
-    midi2_proc::FromBytes,
-    midi2_proc::FromUmp,
-    midi2_proc::TryFromBytes,
-    midi2_proc::TryFromUmp,
-    midi2_proc::RebufferFrom,
-    midi2_proc::RebufferFromArray,
-    midi2_proc::TryRebufferFrom,
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-)]
-pub enum ChannelVoice1<B: crate::buffer::Buffer> {
-    ChannelPressure(ChannelPressure<B>),
-    ControlChange(ControlChange<B>),
-    KeyPressure(KeyPressure<B>),
-    NoteOff(NoteOff<B>),
-    NoteOn(NoteOn<B>),
-    PitchBend(PitchBend<B>),
-    ProgramChange(ProgramChange<B>),
-}
-
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ChannelVoice1<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> Result<Self, Self::Error> {
-        if buffer.is_empty() {
-            return Err(crate::error::InvalidData(
-                crate::detail::common_err_strings::ERR_SLICE_TOO_SHORT,
-            ));
-        };
-        Ok(match status(buffer) {
-            channel_pressure::STATUS => ChannelPressure::try_from(buffer)?.into(),
-            control_change::STATUS => ControlChange::try_from(buffer)?.into(),
-            key_pressure::STATUS => KeyPressure::try_from(buffer)?.into(),
-            note_off::STATUS => NoteOff::try_from(buffer)?.into(),
-            note_on::STATUS => NoteOn::try_from(buffer)?.into(),
-            pitch_bend::STATUS => PitchBend::try_from(buffer)?.into(),
-            program_change::STATUS => ProgramChange::try_from(buffer)?.into(),
-            _ => Err(crate::error::InvalidData(
-                "Unknown midi1 channel voice status",
-            ))?,
-        })
-    }
-}
-
-fn status<U: crate::buffer::Unit>(buffer: &[U]) -> u8 {
-    match <U as crate::buffer::UnitPrivate>::UNIT_ID {
-        crate::buffer::UNIT_ID_U8 => {
-            <U as crate::buffer::UnitPrivate>::specialise_buffer_u8(buffer)[0].nibble(0)
-        }
-        crate::buffer::UNIT_ID_U32 => {
-            <U as crate::buffer::UnitPrivate>::specialise_buffer_u32(buffer)[0].nibble(2)
-        }
-        _ => unreachable!(),
-    }
-    .into()
-}
 
 #[cfg(test)]
 mod test {

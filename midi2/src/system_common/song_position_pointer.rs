@@ -1,37 +1,7 @@
-use crate::{
-    detail::{common_properties, schema},
-    system_common::{self, UMP_MESSAGE_TYPE},
-};
-
-pub const STATUS: u8 = 0xF2;
-
-/// MIDI 2.0 Channel Voice Song Position Pointer Message
-///
-/// See the [module docs](crate::system_common) for more info.
-#[midi2_proc::generate_message(
-    Via(system_common::SystemCommon),
-    FixedSize,
-    MinSizeUmp(1),
-    MinSizeBytes(3)
-)]
-struct SongPositionPointer {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(system_common::SystemCommonStatus<{STATUS}>)]
-    status: (),
-    #[property(common_properties::GroupProperty)]
-    group: crate::ux::u4,
-    #[property(common_properties::HybridSchemaProperty<
-        crate::ux::u14,
-        schema::Bytes<0x0, 0x7F, 0x7F>,
-        schema::Ump<0x0000_7F7F, 0x0, 0x0, 0x0>,
-    >)]
-    position: crate::ux::u14,
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::system_common::SongPositionPointer;
+    use crate::traits::Data;
     use crate::{traits::Grouped, ux::*};
     use pretty_assertions::assert_eq;
 

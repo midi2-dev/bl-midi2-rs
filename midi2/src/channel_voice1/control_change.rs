@@ -1,45 +1,6 @@
-use crate::{
-    channel_voice1::UMP_MESSAGE_TYPE,
-    detail::{common_properties, schema},
-};
-
-pub(crate) const STATUS: u8 = 0b1011;
-
-/// MIDI 1.0 Channel Voice Control Change Message
-///
-/// See the [module docs](crate::channel_voice1) for more info.
-#[midi2_proc::generate_message(
-    Via(crate::channel_voice1::ChannelVoice1),
-    FixedSize,
-    MinSizeUmp(1),
-    MinSizeBytes(3)
-)]
-struct ControlChange {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(common_properties::ChannelVoiceStatusProperty<STATUS>)]
-    status: (),
-    #[property(common_properties::ChannelProperty)]
-    channel: crate::ux::u4,
-    #[property(common_properties::GroupProperty)]
-    group: crate::ux::u4,
-    #[property(common_properties::HybridSchemaProperty<
-        crate::ux::u7,
-        schema::Bytes<0x00, 0x7F, 0x0>,
-        schema::Ump<0x0000_7F00, 0x0, 0x0, 0x0>,
-    >)]
-    control: crate::ux::u7,
-    #[property(common_properties::HybridSchemaProperty<
-        crate::ux::u7,
-        schema::Bytes<0x00, 0x0, 0x7F>,
-        schema::Ump<0x0000_007F, 0x0, 0x0, 0x0>,
-    >)]
-    control_data: crate::ux::u7,
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::channel_voice1::ControlChange;
     use crate::{ux::*, Channeled, Grouped, Packets};
     use pretty_assertions::assert_eq;
 
