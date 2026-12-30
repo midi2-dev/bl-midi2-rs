@@ -85,6 +85,10 @@ pub fn from_index_and_data(index: u8, data: u32) -> Controller {
     }
 }
 
+/// The registered per-note controller index and data that encode `c`.
+///
+/// NOTE: `SoundController` indices outside `1..=10` and `EffectDepth` indices
+/// outside `1..=5` are clamped into range, as the setter can't fail.
 pub fn to_index_and_data(c: Controller) -> (u8, u32) {
     match c {
         Controller::Modulation(data) => (1, data),
@@ -94,33 +98,20 @@ pub fn to_index_and_data(c: Controller) -> (u8, u32) {
         Controller::Balance(data) => (8, data),
         Controller::Pan(data) => (10, data),
         Controller::Expression(data) => (11, data),
-        Controller::SoundController { index: 1, data } => (70, data),
         Controller::SoundVariation(data) => (70, data),
-        Controller::SoundController { index: 2, data } => (71, data),
         Controller::Timbre(data) => (71, data),
-        Controller::SoundController { index: 3, data } => (72, data),
         Controller::ReleaseTime(data) => (72, data),
-        Controller::SoundController { index: 4, data } => (73, data),
         Controller::AttackTime(data) => (73, data),
-        Controller::SoundController { index: 5, data } => (74, data),
         Controller::Brightness(data) => (74, data),
-        Controller::SoundController { index: 6, data } => (75, data),
         Controller::DecayTime(data) => (75, data),
-        Controller::SoundController { index: 7, data } => (76, data),
         Controller::VebratoRate(data) => (76, data),
-        Controller::SoundController { index: 8, data } => (77, data),
         Controller::VebratoDepth(data) => (77, data),
-        Controller::SoundController { index: 9, data } => (78, data),
         Controller::VebratoDelay(data) => (78, data),
-        Controller::SoundController { index: 10, data } => (79, data),
         Controller::Undefined(data) => (79, data),
-        Controller::EffectDepth { index: 1, data } => (91, data),
+        Controller::SoundController { index, data } => (69 + index.clamp(1, 10), data),
         Controller::ReverbSendLevel(data) => (91, data),
-        Controller::EffectDepth { index: 2, data } => (92, data),
-        Controller::EffectDepth { index: 3, data } => (93, data),
-        Controller::ChorusSendLevel(data) => (91, data),
-        Controller::EffectDepth { index: 4, data } => (94, data),
-        _ => unreachable!(),
+        Controller::ChorusSendLevel(data) => (93, data),
+        Controller::EffectDepth { index, data } => (90 + index.clamp(1, 5), data),
     }
 }
 
@@ -162,5 +153,76 @@ impl core::default::Default for Controller {
     /// Default value is Controller::Modulation(0x0)
     fn default() -> Self {
         Controller::Modulation(0x0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn chorus_send_level_is_effect_3_depth() {
+        assert_eq!(
+            to_index_and_data(Controller::ChorusSendLevel(0x1234)),
+            (93, 0x1234)
+        );
+    }
+
+    #[test]
+    fn reverb_send_level_is_effect_1_depth() {
+        assert_eq!(
+            to_index_and_data(Controller::ReverbSendLevel(0x1234)),
+            (91, 0x1234)
+        );
+    }
+
+    #[test]
+    fn every_effect_depth_index_encodes() {
+        for index in 1..=5 {
+            let encoded = to_index_and_data(Controller::EffectDepth { index, data: 0x1 });
+            assert_eq!(encoded, (90 + index, 0x1));
+        }
+    }
+
+    #[test]
+    fn every_sound_controller_index_encodes() {
+        for index in 1..=10 {
+            let encoded = to_index_and_data(Controller::SoundController { index, data: 0x1 });
+            assert_eq!(encoded, (69 + index, 0x1));
+        }
+    }
+
+    #[test]
+    fn out_of_range_indices_are_clamped() {
+        assert_eq!(
+            to_index_and_data(Controller::EffectDepth {
+                index: 9,
+                data: 0x1
+            }),
+            (95, 0x1)
+        );
+        assert_eq!(
+            to_index_and_data(Controller::SoundController {
+                index: 0,
+                data: 0x1
+            }),
+            (70, 0x1)
+        );
+    }
+
+    #[test]
+    fn encoded_index_decodes() {
+        let (index, data) = to_index_and_data(Controller::EffectDepth {
+            index: 5,
+            data: 0x1,
+        });
+        assert_eq!(
+            from_index_and_data(index, data),
+            Controller::EffectDepth {
+                index: 5,
+                data: 0x1
+            }
+        );
     }
 }
