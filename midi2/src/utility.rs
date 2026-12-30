@@ -8,8 +8,6 @@ mod no_op {
         ump_type: (),
         #[property(common_properties::ChannelVoiceStatusProperty<STATUS>)]
         status: (),
-        #[property(utility::DataProperty)]
-        time_data: u16,
     }
 }
 mod clock {
