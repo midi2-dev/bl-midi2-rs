@@ -37,8 +37,8 @@ struct SetChordName {
     chord_alteration3: Option<Alteration>,
     #[property(AlterationProperty<schema::Ump<0x0, 0x0, 0x00FF_0000, 0x0>>)]
     chord_alteration4: Option<Alteration>,
-    #[property(SharpsFlatsProperty<schema::Ump<0x0, 0x0, 0x0, 0xF000_0000>>)]
-    bass_sharps_flats: SharpsFlats,
+    #[property(BassSharpsFlatsProperty)]
+    bass_sharps_flats: BassSharpsFlats,
     #[property(flex_data::tonic::TonicProperty<schema::Ump<0x0, 0x0, 0x0, 0x0F00_0000>>)]
     bass_note: flex_data::tonic::Tonic,
     #[property(ChordTypeProperty<schema::Ump<0x0, 0x0, 0x0, 0x00FF_0000>>)]
@@ -66,32 +66,6 @@ impl<B: crate::buffer::Ump, S: schema::UmpSchema> crate::detail::property::Prope
     for SharpsFlatsProperty<S>
 {
     type Type = SharpsFlats;
-}
-
-impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B>
-    for SharpsFlatsProperty<schema::Ump<0x0, 0x0, 0x0, 0xF000_0000>>
-{
-    fn read(buffer: &'a B) -> Self::Type {
-        SharpsFlats::from_nibble(buffer.buffer()[3].nibble(0)).unwrap()
-    }
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        SharpsFlats::from_nibble(buffer.buffer()[3].nibble(0))?;
-        Ok(())
-    }
-}
-
-impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for SharpsFlatsProperty<schema::Ump<0x0, 0x0, 0x0, 0xF000_0000>>
-{
-    fn write(buffer: &mut B, v: Self::Type) {
-        buffer.buffer_mut()[3].set_nibble(0, v.into_nibble());
-    }
-    fn validate(_: &Self::Type) -> Result<(), crate::error::InvalidData> {
-        Ok(())
-    }
-    fn default() -> Self::Type {
-        Default::default()
-    }
 }
 
 impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B>
@@ -150,6 +124,87 @@ impl core::default::Default for SharpsFlats {
     /// Default value is [SharpsFlats::Natural]
     fn default() -> Self {
         SharpsFlats::Natural
+    }
+}
+
+/// The sharps or flats applied to the bass note of a chord.
+///
+/// Unlike the chord tonic, the bass note can also be declared the same as the
+/// chord tonic (M2-104-UM Table 15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BassSharpsFlats {
+    DoubleSharp,
+    Sharp,
+    #[default]
+    Natural,
+    Flat,
+    DoubleFlat,
+    /// The bass note is the chord tonic note. The bass note field should then
+    /// be [`Tonic::NonStandard`](flex_data::tonic::Tonic::NonStandard) (0x0).
+    SameAsChordTonic,
+}
+
+impl BassSharpsFlats {
+    fn from_nibble(nibble: u4) -> Result<Self, crate::error::InvalidData> {
+        if u8::from(nibble) == 0x8 {
+            return Ok(BassSharpsFlats::SameAsChordTonic);
+        }
+        Ok(SharpsFlats::from_nibble(nibble)?.into())
+    }
+    fn into_nibble(self) -> u4 {
+        use BassSharpsFlats::*;
+        u4::new(match self {
+            DoubleSharp => 0x2,
+            Sharp => 0x1,
+            Natural => 0x0,
+            Flat => 0xF,
+            DoubleFlat => 0xE,
+            SameAsChordTonic => 0x8,
+        })
+    }
+}
+
+impl From<SharpsFlats> for BassSharpsFlats {
+    fn from(value: SharpsFlats) -> Self {
+        match value {
+            SharpsFlats::DoubleSharp => BassSharpsFlats::DoubleSharp,
+            SharpsFlats::Sharp => BassSharpsFlats::Sharp,
+            SharpsFlats::Natural => BassSharpsFlats::Natural,
+            SharpsFlats::Flat => BassSharpsFlats::Flat,
+            SharpsFlats::DoubleFlat => BassSharpsFlats::DoubleFlat,
+        }
+    }
+}
+
+struct BassSharpsFlatsProperty;
+
+impl<B: crate::buffer::Ump> crate::detail::property::Property<B> for BassSharpsFlatsProperty {
+    type Type = BassSharpsFlats;
+}
+
+impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B>
+    for BassSharpsFlatsProperty
+{
+    fn read(buffer: &'a B) -> Self::Type {
+        BassSharpsFlats::from_nibble(buffer.buffer()[3].nibble(0)).unwrap()
+    }
+    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
+        BassSharpsFlats::from_nibble(buffer.buffer()[3].nibble(0))?;
+        Ok(())
+    }
+}
+
+impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
+    for BassSharpsFlatsProperty
+{
+    fn write(buffer: &mut B, v: Self::Type) {
+        buffer.buffer_mut()[3].set_nibble(0, v.into_nibble());
+    }
+    fn validate(_: &Self::Type) -> Result<(), crate::error::InvalidData> {
+        Ok(())
+    }
+    fn default() -> Self::Type {
+        Default::default()
     }
 }
 
@@ -410,6 +465,31 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
+    fn bass_same_as_chord_tonic() {
+        // NOTE: "B flat minor" from M2-104-UM Figure 76.
+        let message =
+            SetChordName::try_from(&[0xD010_0006, 0xF207_0000, 0x0000_0000, 0x8000_0000][..])
+                .unwrap();
+        assert_eq!(
+            message.bass_sharps_flats(),
+            BassSharpsFlats::SameAsChordTonic
+        );
+        assert_eq!(message.bass_note(), tonic::Tonic::NonStandard);
+    }
+
+    #[test]
+    fn set_bass_same_as_chord_tonic() {
+        let mut message = SetChordName::<[u32; 4]>::new();
+        message.set_bass_sharps_flats(BassSharpsFlats::SameAsChordTonic);
+        assert_eq!(message.data()[3] & 0xF000_0000, 0x8000_0000);
+    }
+
+    #[test]
+    fn same_as_chord_tonic_is_invalid_for_the_tonic() {
+        assert!(SetChordName::try_from(&[0xD010_0006, 0x8300_0000, 0x0, 0x0][..]).is_err());
+    }
+
+    #[test]
     fn seventh_suspended_4th_chord_type() {
         let message = SetChordName::try_from(&[0xD010_0006, 0x031B_0000, 0x0, 0x0][..]).unwrap();
         assert_eq!(message.chord_type(), ChordType::SeventhSuspended4th);
@@ -434,7 +514,7 @@ mod tests {
         message.set_chord_alteration2(Some(Alteration::Add(u4::new(0x9))));
         message.set_chord_alteration3(Some(Alteration::Lower(u4::new(0xB))));
         message.set_chord_alteration4(None);
-        message.set_bass_sharps_flats(SharpsFlats::Sharp);
+        message.set_bass_sharps_flats(BassSharpsFlats::Sharp);
         message.set_bass_note(tonic::Tonic::A);
         message.set_bass_chord_type(ChordType::Minor9th);
         message.set_bass_alteration1(None);
@@ -531,7 +611,7 @@ mod tests {
             SetChordName::try_from(&[0xD70B_0006, 0xF703_3519, 0x4B00_0000, 0x110A_0020,][..])
                 .unwrap()
                 .bass_sharps_flats(),
-            SharpsFlats::Sharp,
+            BassSharpsFlats::Sharp,
         );
     }
 
