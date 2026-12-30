@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.11.2](https://github.com/midi2-dev/bl-midi2-rs/compare/0.11.1..0.11.2) - 2026-12-30
+
+### 🐛 Fixes
+
+- Some clippy warnings - ([c83c969](https://github.com/midi2-dev/bl-midi2-rs/commit/c83c969a8ce5ba4c8f532a70f18bc6271de6d59b))
+- Some clippy warnings - ([de5718e](https://github.com/midi2-dev/bl-midi2-rs/commit/de5718e9f8eee789670c3f49a29a9db10f76e22d))
+- Clippy warnings | redundant references - ([61ff631](https://github.com/midi2-dev/bl-midi2-rs/commit/61ff631bdd9be4086fd392c12a0f0695375a235e))
+
+
 ## [0.11.1](https://github.com/midi2-dev/bl-midi2-rs/compare/0.11.0..0.11.1) - 2026-04-09
 
 ### ✨ Features
