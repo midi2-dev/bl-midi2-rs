@@ -33,3 +33,39 @@ pub trait ResizeProperty<B: crate::buffer::Buffer + crate::buffer::BufferMut>:
     where
         B: crate::buffer::BufferTryResize;
 }
+
+/// Writes the property's default value into `buffer`.
+pub fn write_default<P, B>(buffer: &mut B)
+where
+    P: WriteProperty<B>,
+    B: crate::buffer::Buffer + crate::buffer::BufferMut,
+{
+    P::write(buffer, P::default());
+}
+
+/// Checks that `buffer` holds a valid value of the property.
+pub fn validate<P, B>(buffer: &B) -> Result<(), crate::error::InvalidData>
+where
+    P: for<'a> ReadProperty<'a, B>,
+    B: crate::buffer::Buffer,
+{
+    <P as ReadProperty<'_, B>>::validate(buffer)
+}
+
+/// Reads the property's value from `buffer`.
+pub fn read<'a, P, B>(buffer: &'a B) -> <P as Property<B>>::Type
+where
+    P: ReadProperty<'a, B>,
+    B: crate::buffer::Buffer,
+{
+    P::read(buffer)
+}
+
+/// Writes `value` into `buffer`.
+pub fn write<P, B>(buffer: &mut B, value: <P as Property<B>>::Type)
+where
+    P: WriteProperty<B>,
+    B: crate::buffer::Buffer + crate::buffer::BufferMut,
+{
+    P::write(buffer, value);
+}
