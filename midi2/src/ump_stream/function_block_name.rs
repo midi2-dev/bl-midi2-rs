@@ -1,42 +1,9 @@
 use crate::{
     buffer::{BufferMut, Ump},
-    detail::{common_properties, property},
-    ump_stream,
-    ump_stream::UMP_MESSAGE_TYPE,
+    detail::property,
 };
 
-pub(crate) const STATUS: u16 = 0x12;
-
-#[midi2_proc::generate_message(Via(ump_stream::UmpStream), MinSizeUmp(4))]
-struct FunctionBlockName {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(ump_stream::StatusProperty<STATUS>)]
-    status: (),
-    #[property(ump_stream::ConsistentFormatsProperty)]
-    consistent_formats: (),
-    #[property(FunctionBlockProperty)]
-    function_block: u8,
-    #[property(ump_stream::TextWriteStrProperty<1>)]
-    #[writeonly]
-    #[resize]
-    name: &str,
-    #[property(TextReadBytesProperty)]
-    #[readonly]
-    name_bytes: ump_stream::TextBytesIterator,
-    #[property(TextReadStringProperty)]
-    #[readonly]
-    #[std]
-    name: std::string::String,
-}
-
-impl<B: Ump> crate::traits::Size<B> for FunctionBlockName<B> {
-    fn size(&self) -> usize {
-        ump_stream::message_size(&self.0)
-    }
-}
-
-struct FunctionBlockProperty;
+pub struct FunctionBlockProperty;
 
 impl<B: Ump> property::Property<B> for FunctionBlockProperty {
     type Type = u8;
@@ -85,12 +52,12 @@ impl<B: Ump + BufferMut> property::WriteProperty<B> for FunctionBlockProperty {
 pub struct TextReadBytesProperty<'a>(core::marker::PhantomData<&'a u8>);
 
 impl<'a, B: Ump> property::Property<B> for TextReadBytesProperty<'a> {
-    type Type = ump_stream::TextBytesIterator<'a>;
+    type Type = crate::ump_stream::TextBytesIterator<'a>;
 }
 
 impl<'a, B: 'a + Ump> property::ReadProperty<'a, B> for TextReadBytesProperty<'a> {
     fn read(buffer: &'a B) -> <Self as property::Property<B>>::Type {
-        ump_stream::TextBytesIterator {
+        crate::ump_stream::TextBytesIterator {
             buffer: buffer.buffer(),
             packet_index: 0,
             byte_index: 0,
@@ -127,7 +94,7 @@ impl<'a, B: Ump> property::ReadProperty<'a, B> for TextReadStringProperty {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::ump_stream::FunctionBlockName;
     use pretty_assertions::assert_eq;
 
     #[test]

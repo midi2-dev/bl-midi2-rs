@@ -1,37 +1,6 @@
-use crate::{detail::common_properties, ump_stream, ump_stream::UMP_MESSAGE_TYPE};
-
-pub(crate) const STATUS: u16 = 0x3;
-
-#[midi2_proc::generate_message(Via(ump_stream::UmpStream), MinSizeUmp(4))]
-struct EndpointName {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(ump_stream::StatusProperty<STATUS>)]
-    status: (),
-    #[property(ump_stream::ConsistentFormatsProperty)]
-    consistent_formats: (),
-    #[property(ump_stream::TextWriteStrProperty<0>)]
-    #[writeonly]
-    #[resize]
-    name: &str,
-    #[property(ump_stream::TextReadBytesProperty)]
-    #[readonly]
-    name_bytes: ump_stream::TextBytesIterator,
-    #[property(ump_stream::TextReadStringProperty)]
-    #[readonly]
-    #[std]
-    name: std::string::String,
-}
-
-impl<B: crate::buffer::Ump> crate::traits::Size<B> for EndpointName<B> {
-    fn size(&self) -> usize {
-        ump_stream::message_size(&self.0)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::ump_stream::EndpointName;
     use pretty_assertions::assert_eq;
 
     #[test]

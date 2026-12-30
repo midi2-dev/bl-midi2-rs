@@ -1,69 +1,7 @@
-use crate::{
-    detail::{common_properties, schema},
-    ump_stream,
-    ump_stream::UMP_MESSAGE_TYPE,
-    ux::{u14, u7},
-};
-
-pub(crate) const STATUS: u16 = 0x2;
-
-#[midi2_proc::generate_message(Via(ump_stream::UmpStream), FixedSize, MinSizeUmp(4))]
-struct DeviceIdentity {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(ump_stream::StatusProperty<STATUS>)]
-    status: (),
-    #[property(ump_stream::ConsistentFormatsProperty)]
-    consistent_formats: (),
-    #[property(common_properties::UmpSchemaProperty<[u7; 3], schema::Ump<0x0, 0x007F_7F7F, 0x0, 0x0>>)]
-    device_manufacturer: [u7; 3],
-    #[property(common_properties::UmpSchemaProperty<u14, schema::Ump<0x0, 0x0, 0x7F7F_0000, 0x0>>)]
-    device_family: u14,
-    #[property(common_properties::UmpSchemaProperty<u14, schema::Ump<0x0, 0x0, 0x0000_7F7F, 0x0>>)]
-    device_family_model_number: u14,
-    #[property(common_properties::UmpSchemaProperty<[u7; 4], schema::Ump<0x0, 0x0, 0x0, 0x7F7F_7F7F>>)]
-    software_version: [u7; 4],
-}
-
-impl schema::UmpSchemaRepr<schema::Ump<0x0, 0x007F_7F7F, 0x0, 0x0>> for [crate::ux::u7; 3] {
-    fn write(buffer: &mut [u32], value: Self) {
-        use crate::detail::BitOps;
-        buffer[1].set_septet(1, value[0]);
-        buffer[1].set_septet(2, value[1]);
-        buffer[1].set_septet(3, value[2]);
-    }
-    fn read(buffer: &[u32]) -> Self {
-        use crate::detail::BitOps;
-        [
-            buffer[1].septet(1),
-            buffer[1].septet(2),
-            buffer[1].septet(3),
-        ]
-    }
-}
-
-impl schema::UmpSchemaRepr<schema::Ump<0x0, 0x0, 0x0, 0x7F7F_7F7F>> for [crate::ux::u7; 4] {
-    fn write(buffer: &mut [u32], value: Self) {
-        use crate::detail::BitOps;
-        buffer[3].set_septet(0, value[0]);
-        buffer[3].set_septet(1, value[1]);
-        buffer[3].set_septet(2, value[2]);
-        buffer[3].set_septet(3, value[3]);
-    }
-    fn read(buffer: &[u32]) -> Self {
-        use crate::detail::BitOps;
-        [
-            buffer[3].septet(0),
-            buffer[3].septet(1),
-            buffer[3].septet(2),
-            buffer[3].septet(3),
-        ]
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::ump_stream::DeviceIdentity;
+    use crate::ux::*;
     use pretty_assertions::assert_eq;
 
     #[test]
