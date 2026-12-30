@@ -1,55 +1,7 @@
-use crate::{detail::common_properties, flex_data};
-
-const STATUS: u8 = 0x00;
-
-/// MIDI 2.0 Flex Data Unknown Metadata Text Message
-///
-/// See the [module docs](crate::flex_data) for more info.
-#[midi2_proc::generate_message(Via(crate::flex_data::FlexData), MinSizeUmp(4))]
-struct UnknownMetadataText {
-    #[property(common_properties::UmpMessageTypeProperty<{flex_data::UMP_MESSAGE_TYPE}>)]
-    ump_type: (),
-
-    #[property(flex_data::GroupProperty)]
-    group: crate::ux::u4,
-
-    #[property(flex_data::OptionalChannelProperty)]
-    optional_channel: Option<crate::ux::u4>,
-
-    #[property(flex_data::BankProperty<{flex_data::METADATA_TEXT_BANK}>)]
-    bank: (),
-
-    #[property(flex_data::StatusProperty<{STATUS}>)]
-    status: (),
-
-    #[property(flex_data::ConsistentFormatsProperty)]
-    #[readonly]
-    consistent_formats: (),
-
-    #[property(flex_data::text::TextWriteStrProperty)]
-    #[writeonly]
-    #[resize]
-    text: &str,
-
-    #[property(flex_data::text::TextReadBytesProperty)]
-    #[readonly]
-    text_bytes: flex_data::text::TextBytesIterator,
-
-    #[property(flex_data::text::TextReadStringProperty)]
-    #[readonly]
-    #[std]
-    text: std::string::String,
-}
-
-impl<B: crate::buffer::Ump> crate::traits::Size<B> for UnknownMetadataText<B> {
-    fn size(&self) -> usize {
-        flex_data::flex_data_dyn_size(&self.0)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::flex_data::UnknownMetadataText;
+    use crate::traits::Data;
     use crate::{traits::Grouped, ux::*};
     use pretty_assertions::assert_eq;
 

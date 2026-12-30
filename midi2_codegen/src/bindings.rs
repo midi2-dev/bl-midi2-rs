@@ -305,8 +305,13 @@ fn flex_text_properties(_spec: &Spec, message: &Message) -> Vec<Property> {
             quote! { crate::flex_data::ConsistentFormatsProperty },
         ),
     ];
+    // NOTE: Composer Name alone calls its text `name`; kept for compatibility.
+    let text = match message.id.as_str() {
+        "composer_name" => "name",
+        _ => "text",
+    };
     properties.extend(text_properties(
-        "text",
+        text,
         quote! { crate::flex_data::text::TextWriteStrProperty },
         quote! { crate::flex_data::text::TextReadBytesProperty },
         quote! { crate::flex_data::text::TextBytesIterator<'_> },

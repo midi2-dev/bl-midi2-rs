@@ -1,35 +1,7 @@
 use crate::{
-    detail::{common_properties, schema, BitOps},
-    flex_data::{self, UMP_MESSAGE_TYPE},
+    detail::BitOps,
     ux::{u3, u4},
 };
-
-const STATUS: u8 = 0x5;
-
-/// MIDI 2.0 Flex Data Set Key Signature Message
-///
-/// See the [module docs](crate::flex_data) for more info.
-#[midi2_proc::generate_message(Via(crate::flex_data::FlexData), FixedSize, MinSizeUmp(4))]
-struct SetKeySignature {
-    #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
-    ump_type: (),
-    #[property(common_properties::GroupProperty)]
-    group: crate::ux::u4,
-    #[property(flex_data::OptionalChannelProperty)]
-    optional_channel: Option<crate::ux::u4>,
-    #[property(flex_data::FormatProperty<{flex_data::COMPLETE_FORMAT}>)]
-    format: (),
-    #[property(flex_data::BankProperty<{flex_data::SETUP_AND_PERFORMANCE_BANK}>)]
-    bank: (),
-    #[property(flex_data::StatusProperty<{STATUS}>)]
-    status: (),
-    #[property(flex_data::tonic::TonicProperty<schema::Ump<0x0, 0x0F00_0000, 0x0, 0x0>>)]
-    tonic: flex_data::tonic::Tonic,
-    #[property(SharpsFlatsProperty)]
-    sharps_flats: SharpsFlats,
-}
-
-impl<B: crate::buffer::Ump> flex_data::FlexDataMessage<B> for SetKeySignature<B> {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharpsFlats {
@@ -45,7 +17,7 @@ impl core::default::Default for SharpsFlats {
     }
 }
 
-struct SharpsFlatsProperty;
+pub struct SharpsFlatsProperty;
 
 impl<B: crate::buffer::Ump> crate::detail::property::Property<B> for SharpsFlatsProperty {
     type Type = SharpsFlats;
@@ -93,6 +65,8 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flex_data::SetKeySignature;
+    use crate::traits::Data;
     use crate::traits::Grouped;
     use pretty_assertions::assert_eq;
 
@@ -100,7 +74,7 @@ mod tests {
     fn setters() {
         let mut message = SetKeySignature::<[u32; 4]>::new();
         message.set_group(u4::new(0x4));
-        message.set_tonic(flex_data::tonic::Tonic::D);
+        message.set_tonic(crate::flex_data::Tonic::D);
         message.set_sharps_flats(SharpsFlats::Sharps(u3::new(5)));
         assert_eq!(
             message,
@@ -112,7 +86,7 @@ mod tests {
     fn set_flats() {
         let mut message = SetKeySignature::<[u32; 4]>::new();
         message.set_group(u4::new(0x4));
-        message.set_tonic(flex_data::tonic::Tonic::D);
+        message.set_tonic(crate::flex_data::Tonic::D);
         message.set_sharps_flats(SharpsFlats::Flats(u3::new(5)));
         assert_eq!(
             message,
@@ -138,7 +112,7 @@ mod tests {
     fn builder_non_standard() {
         let mut message = SetKeySignature::<[u32; 4]>::new();
         message.set_group(u4::new(0x4));
-        message.set_tonic(flex_data::tonic::Tonic::NonStandard);
+        message.set_tonic(crate::flex_data::Tonic::NonStandard);
         message.set_sharps_flats(SharpsFlats::NonStandard);
         assert_eq!(
             message,
@@ -150,7 +124,7 @@ mod tests {
     fn builder_channel() {
         let mut message = SetKeySignature::<[u32; 4]>::new();
         message.set_group(u4::new(0x4));
-        message.set_tonic(flex_data::tonic::Tonic::NonStandard);
+        message.set_tonic(crate::flex_data::Tonic::NonStandard);
         message.set_sharps_flats(SharpsFlats::NonStandard);
         message.set_optional_channel(Some(u4::new(0xD)));
         assert_eq!(
@@ -165,7 +139,7 @@ mod tests {
             SetKeySignature::try_from(&[0xD410_0005, 0x5400_0000, 0x0, 0x0][..])
                 .unwrap()
                 .tonic(),
-            flex_data::tonic::Tonic::D,
+            crate::flex_data::Tonic::D,
         );
     }
 
