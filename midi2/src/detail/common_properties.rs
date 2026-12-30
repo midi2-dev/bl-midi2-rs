@@ -92,11 +92,6 @@ impl<const STATUS: u8, B: Buffer + crate::buffer::BufferMut> WriteProperty<B>
     fn default() -> Self::Type {}
 }
 
-pub type ChannelProperty = HybridSchemaProperty<
-    u4,
-    schema::Bytes<0x0F, 0x0, 0x0>,
-    schema::Ump<0x000F_0000, 0x0, 0x0, 0x0>,
->;
 pub type GroupProperty = UmpSchemaProperty<u4, schema::Ump<0x0F00_0000, 0x0, 0x0, 0x0>>;
 
 pub struct HybridSchemaProperty<T, B: schema::BytesSchema, U: schema::UmpSchema>(
