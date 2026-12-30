@@ -24,6 +24,23 @@ jobs:
       run: cargo test --all-targets --verbose --all-features
     - name: Run no features
       run: cargo test --all-targets --verbose --no-default-features
+    - name: Test the message description
+      run: cargo test -p midi2_spec --all-targets --verbose
+
+  kaitai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install the Kaitai Struct Python runtime
+        run: pip install kaitaistruct==0.11
+      - name: Compile the message description with Kaitai
+        run: nix shell nixpkgs#kaitai-struct-compiler -c kaitai-struct-compiler -t python --outdir "$RUNNER_TEMP/ksy" midi2_spec/ksy/ump.ksy
+      - name: Decode test vectors with the generated parser
+        run: python midi2_spec/tests/kaitai/decode.py "$RUNNER_TEMP/ksy"
 
   deny:
     runs-on: ubuntu-24.04
