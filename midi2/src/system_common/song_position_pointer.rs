@@ -12,7 +12,7 @@ pub const STATUS: u8 = 0xF2;
     Via(system_common::SystemCommon),
     FixedSize,
     MinSizeUmp(1),
-    MinSizeBytes(2)
+    MinSizeBytes(3)
 )]
 struct SongPositionPointer {
     #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
@@ -34,6 +34,18 @@ mod tests {
     use super::*;
     use crate::{traits::Grouped, ux::*};
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn data_bytes_include_the_msb() {
+        let mut message = SongPositionPointer::<[u8; 3]>::new();
+        message.set_position(u14::new(0x367D));
+        assert_eq!(message.data(), &[0xF2, 0x7D, 0x6C]);
+    }
+
+    #[test]
+    fn two_bytes_is_too_short() {
+        assert!(SongPositionPointer::try_from(&[0xF2_u8, 0x7D][..]).is_err());
+    }
 
     #[test]
     fn setters() {

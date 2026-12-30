@@ -12,7 +12,7 @@ pub const STATUS: u8 = 0xF1;
     Via(system_common::SystemCommon),
     FixedSize,
     MinSizeUmp(1),
-    MinSizeBytes(3)
+    MinSizeBytes(2)
 )]
 struct TimeCode {
     #[property(common_properties::UmpMessageTypeProperty<UMP_MESSAGE_TYPE>)]
@@ -34,6 +34,18 @@ mod tests {
     use super::*;
     use crate::{traits::Grouped, ux::*};
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn two_bytes_is_a_whole_message() {
+        let message = TimeCode::try_from(&[0xF1_u8, 0x12][..]).unwrap();
+        assert_eq!(message.time_code(), u7::new(0x12));
+    }
+
+    #[test]
+    fn data_bytes_are_two_bytes() {
+        let message = TimeCode::<[u8; 3]>::new();
+        assert_eq!(message.data(), &[0xF1, 0x0]);
+    }
 
     #[test]
     fn setter() {
