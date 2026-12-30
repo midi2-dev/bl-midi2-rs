@@ -182,6 +182,7 @@ pub enum ChordType {
     Power,
     Suspended2nd,
     Suspended4th,
+    SeventhSuspended4th,
 }
 
 struct ChordTypeProperty<S: schema::UmpSchema>(S);
@@ -275,6 +276,7 @@ impl ChordType {
             0x18 => Ok(Power),
             0x19 => Ok(Suspended2nd),
             0x1A => Ok(Suspended4th),
+            0x1B => Ok(SeventhSuspended4th),
             _ => Err(crate::error::InvalidData("Couldn't interpret Chord field")),
         }
     }
@@ -309,6 +311,7 @@ impl ChordType {
             Power => 0x18,
             Suspended2nd => 0x19,
             Suspended4th => 0x1A,
+            SeventhSuspended4th => 0x1B,
         }
     }
 }
@@ -405,6 +408,19 @@ mod tests {
     use super::*;
     use crate::{flex_data::tonic, traits::Grouped};
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn seventh_suspended_4th_chord_type() {
+        let message = SetChordName::try_from(&[0xD010_0006, 0x031B_0000, 0x0, 0x0][..]).unwrap();
+        assert_eq!(message.chord_type(), ChordType::SeventhSuspended4th);
+    }
+
+    #[test]
+    fn set_seventh_suspended_4th_chord_type() {
+        let mut message = SetChordName::<[u32; 4]>::new();
+        message.set_chord_type(ChordType::SeventhSuspended4th);
+        assert_eq!(message.data()[1] & 0x00FF_0000, 0x001B_0000);
+    }
 
     #[test]
     fn setters() {
