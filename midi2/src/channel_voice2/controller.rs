@@ -3,6 +3,12 @@ use crate::{
     error::InvalidData,
 };
 
+/// A registered per-note controller and its data.
+///
+/// NOTE: the named sound controller and effect depth variants (`SoundVariation`,
+/// `Timbre`, …, `ReverbSendLevel`, `ChorusSendLevel`) are aliases used when
+/// writing. Reading a message always yields the generic
+/// [`Controller::SoundController`] or [`Controller::EffectDepth`] form.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Controller {
