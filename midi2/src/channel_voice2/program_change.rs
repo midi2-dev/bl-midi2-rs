@@ -37,7 +37,8 @@ impl<'a, B: crate::buffer::Ump> property::ReadProperty<'a, B> for BankProperty {
 
         let data = buffer.buffer();
         if data[0].bit(31) {
-            Some(u14::from_u7s(&[data[1].octet(2), data[1].octet(3)]))
+            // NOTE: `from_u7s` takes the LSB first; the bank MSB is in octet 2.
+            Some(u14::from_u7s(&[data[1].octet(3), data[1].octet(2)]))
         } else {
             None
         }
@@ -59,8 +60,9 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> property::WriteProperty<B
             Some(v) => {
                 let mut u7s = [u7::default(); 2];
                 v.to_u7s(&mut u7s);
-                data[1].set_octet(2, u7s[0].into());
-                data[1].set_octet(3, u7s[1].into());
+                // NOTE: `to_u7s` writes the LSB first; the bank MSB goes in octet 2.
+                data[1].set_octet(2, u7s[1].into());
+                data[1].set_octet(3, u7s[0].into());
                 data[0].set_bit(31, true);
             }
             None => {
@@ -89,7 +91,7 @@ mod tests {
         message.set_program(u7::new(0x75));
         message.set_bank(Some(u14::new(0x1F5E)));
 
-        assert_eq!(message, ProgramChange([0x4FCE_0001, 0x7500_5E3E, 0x0, 0x0]),);
+        assert_eq!(message, ProgramChange([0x4FCE_0001, 0x7500_3E5E, 0x0, 0x0]),);
     }
 
     #[test]
@@ -107,7 +109,7 @@ mod tests {
     #[test]
     fn program() {
         assert_eq!(
-            ProgramChange::try_from(&[0x4FCE_0001, 0x7500_5E3E][..])
+            ProgramChange::try_from(&[0x4FCE_0001, 0x7500_3E5E][..])
                 .unwrap()
                 .program(),
             u7::new(0x75),
@@ -117,11 +119,18 @@ mod tests {
     #[test]
     fn bank() {
         assert_eq!(
-            ProgramChange::try_from(&[0x4FCE_0001, 0x7500_5E3E][..])
+            ProgramChange::try_from(&[0x4FCE_0001, 0x7500_3E5E][..])
                 .unwrap()
                 .bank(),
             Some(u14::new(0x1F5E)),
         )
+    }
+
+    #[test]
+    fn bank_msb_is_in_byte_2() {
+        let mut message = ProgramChange::<[u32; 2]>::new();
+        message.set_bank(Some(u14::new(0x7F << 7)));
+        assert_eq!(message.data()[1], 0x0000_7F00);
     }
 
     #[test]
