@@ -24,7 +24,7 @@ struct UnknownMetadataText {
 
     #[property(flex_data::ConsistentFormatsProperty)]
     #[readonly]
-    consisten_formats: (),
+    consistent_formats: (),
 
     #[property(flex_data::text::TextWriteStrProperty)]
     #[writeonly]

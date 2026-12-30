@@ -41,7 +41,7 @@ mod project_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -85,7 +85,7 @@ mod composition_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -129,7 +129,7 @@ mod midi_clip_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -173,7 +173,7 @@ mod copyright_notice {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -217,7 +217,7 @@ mod composer_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -261,7 +261,7 @@ mod lyricist_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -305,7 +305,7 @@ mod arranger_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -349,7 +349,7 @@ mod publisher_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -393,7 +393,7 @@ mod primary_performer_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -437,7 +437,7 @@ mod accompanying_performer_name {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -481,7 +481,7 @@ mod recording_date {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -525,7 +525,7 @@ mod recording_location {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -569,7 +569,7 @@ mod unknown_performance_text {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -613,7 +613,7 @@ mod lyrics {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -657,7 +657,7 @@ mod lyrics_language {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -701,7 +701,7 @@ mod ruby {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
@@ -745,7 +745,7 @@ mod ruby_language {
         status: (),
         #[property(flex_data::ConsistentFormatsProperty)]
         #[readonly]
-        consisten_formats: (),
+        consistent_formats: (),
         #[property(flex_data::text::TextWriteStrProperty)]
         #[writeonly]
         #[resize]
