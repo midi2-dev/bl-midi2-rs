@@ -785,7 +785,8 @@ pub use recording_location::*;
 pub use ruby::*;
 pub use ruby_language::*;
 pub use set_chord_name::{
-    Alteration, ChordType, SetChordName, SharpsFlats as SetChordNameSharpsFlats,
+    Alteration, BassSharpsFlats as SetChordNameBassSharpsFlats, ChordType, SetChordName,
+    SharpsFlats as SetChordNameSharpsFlats,
 };
 pub use set_key_signature::{SetKeySignature, SharpsFlats as SetKeySignatureSharpsFlats};
 pub use set_metronome::*;
