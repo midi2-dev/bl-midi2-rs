@@ -40,7 +40,7 @@ pub enum UiHint {
     Undeclared,
     Sender,
     Receiver,
-    SenderReciever,
+    SenderReceiver,
 }
 
 struct UiHintProperty;
@@ -58,7 +58,7 @@ impl<'a, B: crate::buffer::Ump> property::ReadProperty<'a, B> for UiHintProperty
             0b00 => Undeclared,
             0b01 => Receiver,
             0b10 => Sender,
-            0b11 => SenderReciever,
+            0b11 => SenderReceiver,
             _ => unreachable!(),
         }
     }
@@ -84,7 +84,7 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> property::WriteProperty<B
                 Undeclared => u2::new(0b00),
                 Receiver => u2::new(0b01),
                 Sender => u2::new(0b10),
-                SenderReciever => u2::new(0b11),
+                SenderReceiver => u2::new(0b11),
             },
         );
     }
@@ -249,7 +249,7 @@ mod tests {
         message.set_number_of_groups_spanned(0x8);
         message.set_midi_ci_version(0x1);
         message.set_max_number_of_midi_ci_streams(0x20);
-        message.set_ui_hint(UiHint::SenderReciever);
+        message.set_ui_hint(UiHint::SenderReceiver);
         message.set_midi1_port(Some(Midi1Port::DontRestrictBandwidth));
         message.set_direction(Direction::Output);
 
@@ -325,7 +325,7 @@ mod tests {
             FunctionBlockInfo::try_from(&[0xF011_9136, 0x0D08_0120, 0x0, 0x0][..])
                 .unwrap()
                 .ui_hint(),
-            UiHint::SenderReciever,
+            UiHint::SenderReceiver,
         );
     }
 
