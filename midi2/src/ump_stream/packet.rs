@@ -1,7 +1,13 @@
 use crate::{error, ump_stream};
 
-#[derive(Eq, PartialEq, Clone, midi2_proc::Debug)]
+#[derive(Eq, PartialEq, Clone)]
 pub struct Packet(pub(crate) [u32; 4]);
+
+impl core::fmt::Debug for Packet {
+    fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::fmt::Result {
+        crate::detail::debug::fmt_units(fmt, "Packet", &self.0[..])
+    }
+}
 
 impl crate::traits::BufferAccess<[u32; 4]> for Packet {
     fn buffer_access(&self) -> &[u32; 4] {

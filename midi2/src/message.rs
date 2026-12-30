@@ -1,34 +1,6 @@
-#[derive(
-    derive_more::From,
-    midi2_proc::Data,
-    midi2_proc::Packets,
-    midi2_proc::RebufferFrom,
-    midi2_proc::TryRebufferFrom,
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-)]
-#[non_exhaustive]
-pub enum UmpMessage<B: crate::buffer::Ump> {
-    #[cfg(feature = "flex-data")]
-    FlexData(crate::flex_data::FlexData<B>),
-    #[cfg(feature = "channel-voice1")]
-    ChannelVoice1(crate::channel_voice1::ChannelVoice1<B>),
-    #[cfg(feature = "channel-voice2")]
-    ChannelVoice2(crate::channel_voice2::ChannelVoice2<B>),
-    #[cfg(feature = "sysex7")]
-    Sysex7(crate::sysex7::Sysex7<B>),
-    #[cfg(feature = "sysex8")]
-    Sysex8(crate::sysex8::Sysex8<B>),
-    #[cfg(feature = "system-common")]
-    SystemCommon(crate::system_common::SystemCommon<B>),
-    #[cfg(feature = "ump-stream")]
-    UmpStream(crate::ump_stream::UmpStream<B>),
-    #[cfg(feature = "utility")]
-    Utility(crate::utility::Utility<B>),
-}
+mod generated;
+
+pub use generated::*;
 
 impl<'a> core::convert::TryFrom<&'a [u32]> for UmpMessage<&'a [u32]> {
     type Error = crate::error::InvalidData;
@@ -72,32 +44,6 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for UmpMessage<&'a [u32]> {
             ))?,
         })
     }
-}
-
-#[derive(
-    derive_more::From,
-    midi2_proc::Data,
-    midi2_proc::RebufferFrom,
-    midi2_proc::TryRebufferFrom,
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-)]
-#[non_exhaustive]
-#[cfg(any(
-    feature = "channel-voice1",
-    feature = "sysex7",
-    feature = "system-common"
-))]
-pub enum BytesMessage<B: crate::buffer::Bytes> {
-    #[cfg(feature = "channel-voice1")]
-    ChannelVoice1(crate::channel_voice1::ChannelVoice1<B>),
-    #[cfg(feature = "sysex7")]
-    Sysex7(crate::sysex7::Sysex7<B>),
-    #[cfg(feature = "system-common")]
-    SystemCommon(crate::system_common::SystemCommon<B>),
 }
 
 #[cfg(any(
