@@ -1,0 +1,12 @@
+[package]
+name = "midi2_codegen"
+version = "0.0.0"
+description = "Generates midi2's message code from midi2_spec. Run with `cargo codegen`."
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+midi2_spec = { path = "../midi2_spec" }
+proc-macro2 = "1.0"
+quote = "1.0"

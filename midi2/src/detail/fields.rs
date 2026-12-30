@@ -35,7 +35,7 @@ pub trait FieldValue: Sized + Default {
 /// A value stored in a field as one of a set of bit patterns.
 ///
 /// Unlike [`FieldValue`], not every pattern need be valid.
-pub trait FieldEnum: Sized + Default {
+pub trait FieldEnum: Sized {
     /// The value encoded by `bits`, or an error if `bits` encodes none.
     fn from_bits(bits: u32) -> Result<Self, InvalidData>;
     /// The bits encoding the value, starting at bit 0.
@@ -456,13 +456,13 @@ impl<B: Buffer + BufferMut, const N: usize, const WORD: usize, const FIRST_BYTE:
 /// the default value and writes are ignored.
 pub struct UmpEnum<E, const WORD: usize, const MSB: u32, const LSB: u32>(PhantomData<E>);
 
-impl<E: FieldEnum, B: Buffer, const WORD: usize, const MSB: u32, const LSB: u32> Property<B>
-    for UmpEnum<E, WORD, MSB, LSB>
+impl<E: FieldEnum + Default, B: Buffer, const WORD: usize, const MSB: u32, const LSB: u32>
+    Property<B> for UmpEnum<E, WORD, MSB, LSB>
 {
     type Type = E;
 }
 
-impl<'a, E: FieldEnum, B: Buffer, const WORD: usize, const MSB: u32, const LSB: u32>
+impl<'a, E: FieldEnum + Default, B: Buffer, const WORD: usize, const MSB: u32, const LSB: u32>
     ReadProperty<'a, B> for UmpEnum<E, WORD, MSB, LSB>
 {
     fn read(buffer: &'a B) -> E {
@@ -480,8 +480,13 @@ impl<'a, E: FieldEnum, B: Buffer, const WORD: usize, const MSB: u32, const LSB: 
     }
 }
 
-impl<E: FieldEnum, B: Buffer + BufferMut, const WORD: usize, const MSB: u32, const LSB: u32>
-    WriteProperty<B> for UmpEnum<E, WORD, MSB, LSB>
+impl<
+        E: FieldEnum + Default,
+        B: Buffer + BufferMut,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+    > WriteProperty<B> for UmpEnum<E, WORD, MSB, LSB>
 {
     fn write(buffer: &mut B, v: E) {
         if let Some(words) = ump_words_mut(buffer) {
@@ -589,11 +594,650 @@ impl<
     }
 }
 
+/// The error a [`Constant`] or [`HybridConstant`] field reports when it holds
+/// the wrong value.
+pub trait ConstantError {
+    const MESSAGE: &'static str;
+}
+
+macro_rules! constant_errors {
+    ($($name:ident: $message:literal),* $(,)?) => {$(
+        pub struct $name;
+        impl ConstantError for $name {
+            const MESSAGE: &'static str = $message;
+        }
+    )*};
+}
+
+constant_errors!(
+    MessageTypeError: "Incorrect ump message type",
+    StatusError: "Incorrect message status",
+    BankError: "Incorrect message bank",
+    FormatError: "Incorrect message format",
+    AddressError: "Incorrect address field",
+    ConstantFieldError: "Incorrect constant field",
+);
+
+/// A field of the UMP form of a message that always holds `VALUE`.
+///
+/// It has no value to read or write: `new` writes `VALUE`, and validation
+/// checks it. In a byte buffer it is absent.
+pub struct Constant<E, const WORD: usize, const MSB: u32, const LSB: u32, const VALUE: u32>(
+    PhantomData<E>,
+);
+
+impl<
+        E: ConstantError,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const VALUE: u32,
+    > Property<B> for Constant<E, WORD, MSB, LSB, VALUE>
+{
+    type Type = ();
+}
+
+impl<
+        'a,
+        E: ConstantError,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const VALUE: u32,
+    > ReadProperty<'a, B> for Constant<E, WORD, MSB, LSB, VALUE>
+{
+    fn read(_buffer: &'a B) {}
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        match ump_words(buffer) {
+            Some(words) if read_bits(words[WORD], MSB, LSB) != VALUE => {
+                Err(InvalidData(E::MESSAGE))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+impl<
+        E: ConstantError,
+        B: Buffer + BufferMut,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const VALUE: u32,
+    > WriteProperty<B> for Constant<E, WORD, MSB, LSB, VALUE>
+{
+    fn write(buffer: &mut B, _v: ()) {
+        if let Some(words) = ump_words_mut(buffer) {
+            write_bits(&mut words[WORD], MSB, LSB, VALUE);
+        }
+    }
+    fn validate(_v: &()) -> Result<(), InvalidData> {
+        Ok(())
+    }
+    fn default() {}
+}
+
+/// A field that always holds `VALUE`, in both the UMP and the MIDI 1.0 byte
+/// form of a message.
+pub struct HybridConstant<
+    E,
+    const WORD: usize,
+    const MSB: u32,
+    const LSB: u32,
+    const BYTE: usize,
+    const BYTE_MSB: u32,
+    const BYTE_LSB: u32,
+    const VALUE: u32,
+>(PhantomData<E>);
+
+impl<
+        E: ConstantError,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const BYTE: usize,
+        const BYTE_MSB: u32,
+        const BYTE_LSB: u32,
+        const VALUE: u32,
+    > Property<B> for HybridConstant<E, WORD, MSB, LSB, BYTE, BYTE_MSB, BYTE_LSB, VALUE>
+{
+    type Type = ();
+}
+
+impl<
+        'a,
+        E: ConstantError,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const BYTE: usize,
+        const BYTE_MSB: u32,
+        const BYTE_LSB: u32,
+        const VALUE: u32,
+    > ReadProperty<'a, B> for HybridConstant<E, WORD, MSB, LSB, BYTE, BYTE_MSB, BYTE_LSB, VALUE>
+{
+    fn read(_buffer: &'a B) {}
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        let value = match (ump_words(buffer), bytes(buffer)) {
+            (Some(words), _) => read_bits(words[WORD], MSB, LSB),
+            (None, Some(bytes)) => read_byte_bits(bytes[BYTE], BYTE_MSB, BYTE_LSB),
+            (None, None) => unreachable!("A buffer holds either words or bytes"),
+        };
+        if value == VALUE {
+            Ok(())
+        } else {
+            Err(InvalidData(E::MESSAGE))
+        }
+    }
+}
+
+impl<
+        E: ConstantError,
+        B: Buffer + BufferMut,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const BYTE: usize,
+        const BYTE_MSB: u32,
+        const BYTE_LSB: u32,
+        const VALUE: u32,
+    > WriteProperty<B> for HybridConstant<E, WORD, MSB, LSB, BYTE, BYTE_MSB, BYTE_LSB, VALUE>
+{
+    fn write(buffer: &mut B, _v: ()) {
+        if let Some(words) = ump_words_mut(buffer) {
+            write_bits(&mut words[WORD], MSB, LSB, VALUE);
+        } else if let Some(bytes) = bytes_mut(buffer) {
+            write_byte_bits(&mut bytes[BYTE], BYTE_MSB, BYTE_LSB, VALUE);
+        }
+    }
+    fn validate(_v: &()) -> Result<(), InvalidData> {
+        Ok(())
+    }
+    fn default() {}
+}
+
+/// A field of the UMP form of a message whose value lies in `MIN..=MAX`.
+pub struct UmpBitsRange<
+    T,
+    const WORD: usize,
+    const MSB: u32,
+    const LSB: u32,
+    const MIN: u32,
+    const MAX: u32,
+>(PhantomData<T>);
+
+impl<
+        T: FieldValue,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const MIN: u32,
+        const MAX: u32,
+    > Property<B> for UmpBitsRange<T, WORD, MSB, LSB, MIN, MAX>
+{
+    type Type = T;
+}
+
+impl<
+        'a,
+        T: FieldValue,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const MIN: u32,
+        const MAX: u32,
+    > ReadProperty<'a, B> for UmpBitsRange<T, WORD, MSB, LSB, MIN, MAX>
+{
+    fn read(buffer: &'a B) -> T {
+        <UmpBits<T, WORD, MSB, LSB> as ReadProperty<B>>::read(buffer)
+    }
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        let Some(words) = ump_words(buffer) else {
+            return Ok(());
+        };
+        if (MIN..=MAX).contains(&read_bits(words[WORD], MSB, LSB)) {
+            Ok(())
+        } else {
+            Err(InvalidData("Field value out of range"))
+        }
+    }
+}
+
+impl<
+        T: FieldValue,
+        B: Buffer + BufferMut,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const MIN: u32,
+        const MAX: u32,
+    > WriteProperty<B> for UmpBitsRange<T, WORD, MSB, LSB, MIN, MAX>
+{
+    fn write(buffer: &mut B, v: T) {
+        <UmpBits<T, WORD, MSB, LSB> as WriteProperty<B>>::write(buffer, v);
+    }
+    fn validate(_v: &T) -> Result<(), InvalidData> {
+        Ok(())
+    }
+    fn default() -> T {
+        T::default()
+    }
+}
+
+/// An enumerated field of the UMP form of a message, absent when it holds
+/// `ABSENT`.
+pub struct UmpOptionalEnum<E, const WORD: usize, const MSB: u32, const LSB: u32, const ABSENT: u32>(
+    PhantomData<E>,
+);
+
+impl<
+        E: FieldEnum,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const ABSENT: u32,
+    > Property<B> for UmpOptionalEnum<E, WORD, MSB, LSB, ABSENT>
+{
+    type Type = Option<E>;
+}
+
+impl<
+        'a,
+        E: FieldEnum,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const ABSENT: u32,
+    > ReadProperty<'a, B> for UmpOptionalEnum<E, WORD, MSB, LSB, ABSENT>
+{
+    fn read(buffer: &'a B) -> Option<E> {
+        let bits = read_bits(ump_words(buffer)?[WORD], MSB, LSB);
+        if bits == ABSENT {
+            return None;
+        }
+        E::from_bits(bits).ok()
+    }
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        let Some(words) = ump_words(buffer) else {
+            return Ok(());
+        };
+        let bits = read_bits(words[WORD], MSB, LSB);
+        if bits == ABSENT {
+            return Ok(());
+        }
+        E::from_bits(bits).map(|_| ())
+    }
+}
+
+impl<
+        E: FieldEnum,
+        B: Buffer + BufferMut,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const ABSENT: u32,
+    > WriteProperty<B> for UmpOptionalEnum<E, WORD, MSB, LSB, ABSENT>
+{
+    fn write(buffer: &mut B, v: Option<E>) {
+        if let Some(words) = ump_words_mut(buffer) {
+            let bits = v.map_or(ABSENT, E::to_bits);
+            write_bits(&mut words[WORD], MSB, LSB, bits);
+        }
+    }
+    fn validate(_v: &Option<E>) -> Result<(), InvalidData> {
+        Ok(())
+    }
+    fn default() -> Option<E> {
+        None
+    }
+}
+
+/// A field of the UMP form of a message, present only when a selector field at
+/// `SELECTOR_WORD`/`SELECTOR_MSB`/`SELECTOR_LSB` holds `PRESENT`.
+///
+/// Writing no value sets the selector to `ABSENT` and the field to zero.
+pub struct UmpOptionalBits<
+    T,
+    const WORD: usize,
+    const MSB: u32,
+    const LSB: u32,
+    const SELECTOR_WORD: usize,
+    const SELECTOR_MSB: u32,
+    const SELECTOR_LSB: u32,
+    const PRESENT: u32,
+    const ABSENT: u32,
+>(PhantomData<T>);
+
+impl<
+        T: FieldValue,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const SELECTOR_WORD: usize,
+        const SELECTOR_MSB: u32,
+        const SELECTOR_LSB: u32,
+        const PRESENT: u32,
+        const ABSENT: u32,
+    > Property<B>
+    for UmpOptionalBits<
+        T,
+        WORD,
+        MSB,
+        LSB,
+        SELECTOR_WORD,
+        SELECTOR_MSB,
+        SELECTOR_LSB,
+        PRESENT,
+        ABSENT,
+    >
+{
+    type Type = Option<T>;
+}
+
+impl<
+        'a,
+        T: FieldValue,
+        B: Buffer,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const SELECTOR_WORD: usize,
+        const SELECTOR_MSB: u32,
+        const SELECTOR_LSB: u32,
+        const PRESENT: u32,
+        const ABSENT: u32,
+    > ReadProperty<'a, B>
+    for UmpOptionalBits<
+        T,
+        WORD,
+        MSB,
+        LSB,
+        SELECTOR_WORD,
+        SELECTOR_MSB,
+        SELECTOR_LSB,
+        PRESENT,
+        ABSENT,
+    >
+{
+    fn read(buffer: &'a B) -> Option<T> {
+        let words = ump_words(buffer)?;
+        let selector = read_bits(words[SELECTOR_WORD], SELECTOR_MSB, SELECTOR_LSB);
+        (selector == PRESENT).then(|| T::from_bits(read_bits(words[WORD], MSB, LSB)))
+    }
+    fn validate(_buffer: &B) -> Result<(), InvalidData> {
+        Ok(())
+    }
+}
+
+impl<
+        T: FieldValue,
+        B: Buffer + BufferMut,
+        const WORD: usize,
+        const MSB: u32,
+        const LSB: u32,
+        const SELECTOR_WORD: usize,
+        const SELECTOR_MSB: u32,
+        const SELECTOR_LSB: u32,
+        const PRESENT: u32,
+        const ABSENT: u32,
+    > WriteProperty<B>
+    for UmpOptionalBits<
+        T,
+        WORD,
+        MSB,
+        LSB,
+        SELECTOR_WORD,
+        SELECTOR_MSB,
+        SELECTOR_LSB,
+        PRESENT,
+        ABSENT,
+    >
+{
+    fn write(buffer: &mut B, v: Option<T>) {
+        let Some(words) = ump_words_mut(buffer) else {
+            return;
+        };
+        let (selector, bits) = match v {
+            Some(v) => (PRESENT, v.to_bits()),
+            None => (ABSENT, 0),
+        };
+        write_bits(
+            &mut words[SELECTOR_WORD],
+            SELECTOR_MSB,
+            SELECTOR_LSB,
+            selector,
+        );
+        write_bits(&mut words[WORD], MSB, LSB, bits);
+    }
+    fn validate(_v: &Option<T>) -> Result<(), InvalidData> {
+        Ok(())
+    }
+    fn default() -> Option<T> {
+        None
+    }
+}
+
+/// A 14-bit value as in [`UmpU14`], present only when a selector field holds
+/// `PRESENT`, as in [`UmpOptionalBits`].
+pub struct UmpOptionalU14<
+    const WORD: usize,
+    const LOW_LSB: u32,
+    const HIGH_LSB: u32,
+    const SELECTOR_WORD: usize,
+    const SELECTOR_MSB: u32,
+    const SELECTOR_LSB: u32,
+    const PRESENT: u32,
+    const ABSENT: u32,
+>;
+
+impl<
+        B: Buffer,
+        const WORD: usize,
+        const LOW_LSB: u32,
+        const HIGH_LSB: u32,
+        const SELECTOR_WORD: usize,
+        const SELECTOR_MSB: u32,
+        const SELECTOR_LSB: u32,
+        const PRESENT: u32,
+        const ABSENT: u32,
+    > Property<B>
+    for UmpOptionalU14<
+        WORD,
+        LOW_LSB,
+        HIGH_LSB,
+        SELECTOR_WORD,
+        SELECTOR_MSB,
+        SELECTOR_LSB,
+        PRESENT,
+        ABSENT,
+    >
+{
+    type Type = Option<u14>;
+}
+
+impl<
+        'a,
+        B: Buffer,
+        const WORD: usize,
+        const LOW_LSB: u32,
+        const HIGH_LSB: u32,
+        const SELECTOR_WORD: usize,
+        const SELECTOR_MSB: u32,
+        const SELECTOR_LSB: u32,
+        const PRESENT: u32,
+        const ABSENT: u32,
+    > ReadProperty<'a, B>
+    for UmpOptionalU14<
+        WORD,
+        LOW_LSB,
+        HIGH_LSB,
+        SELECTOR_WORD,
+        SELECTOR_MSB,
+        SELECTOR_LSB,
+        PRESENT,
+        ABSENT,
+    >
+{
+    fn read(buffer: &'a B) -> Option<u14> {
+        let words = ump_words(buffer)?;
+        let selector = read_bits(words[SELECTOR_WORD], SELECTOR_MSB, SELECTOR_LSB);
+        (selector == PRESENT)
+            .then(|| <UmpU14<WORD, LOW_LSB, HIGH_LSB> as ReadProperty<B>>::read(buffer))
+    }
+    fn validate(_buffer: &B) -> Result<(), InvalidData> {
+        Ok(())
+    }
+}
+
+impl<
+        B: Buffer + BufferMut,
+        const WORD: usize,
+        const LOW_LSB: u32,
+        const HIGH_LSB: u32,
+        const SELECTOR_WORD: usize,
+        const SELECTOR_MSB: u32,
+        const SELECTOR_LSB: u32,
+        const PRESENT: u32,
+        const ABSENT: u32,
+    > WriteProperty<B>
+    for UmpOptionalU14<
+        WORD,
+        LOW_LSB,
+        HIGH_LSB,
+        SELECTOR_WORD,
+        SELECTOR_MSB,
+        SELECTOR_LSB,
+        PRESENT,
+        ABSENT,
+    >
+{
+    fn write(buffer: &mut B, v: Option<u14>) {
+        let selector = if v.is_some() { PRESENT } else { ABSENT };
+        <UmpU14<WORD, LOW_LSB, HIGH_LSB> as WriteProperty<B>>::write(buffer, v.unwrap_or_default());
+        if let Some(words) = ump_words_mut(buffer) {
+            write_bits(
+                &mut words[SELECTOR_WORD],
+                SELECTOR_MSB,
+                SELECTOR_LSB,
+                selector,
+            );
+        }
+    }
+    fn validate(_v: &Option<u14>) -> Result<(), InvalidData> {
+        Ok(())
+    }
+    fn default() -> Option<u14> {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ux::u4;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn constant_writes_and_validates() {
+        type MessageType = Constant<MessageTypeError, 0, 31, 28, 0x4>;
+        let mut buffer = [0x0_u32];
+        <MessageType as WriteProperty<[u32; 1]>>::write(&mut buffer, ());
+        assert_eq!(buffer, [0x4000_0000]);
+        assert_eq!(
+            <MessageType as ReadProperty<[u32; 1]>>::validate(&buffer),
+            Ok(())
+        );
+        assert_eq!(
+            <MessageType as ReadProperty<[u32; 1]>>::validate(&[0x2000_0000]),
+            Err(InvalidData("Incorrect ump message type")),
+        );
+    }
+
+    #[test]
+    fn constant_is_absent_from_bytes() {
+        type MessageType = Constant<MessageTypeError, 0, 31, 28, 0x2>;
+        assert_eq!(
+            <MessageType as ReadProperty<[u8; 3]>>::validate(&[0x90, 0x0, 0x0]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn hybrid_constant_checks_bytes() {
+        type Status = HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 0b1001>;
+        assert_eq!(
+            <Status as ReadProperty<[u8; 3]>>::validate(&[0x93, 0x0, 0x0]),
+            Ok(())
+        );
+        assert_eq!(
+            <Status as ReadProperty<[u8; 3]>>::validate(&[0x83, 0x0, 0x0]),
+            Err(InvalidData("Incorrect message status")),
+        );
+    }
+
+    #[test]
+    fn range_rejects_values_above_max() {
+        type FirstGroup = UmpBitsRange<u4, 0, 31, 24, 0, 15>;
+        assert_eq!(
+            <FirstGroup as ReadProperty<[u32; 1]>>::validate(&[0x0F00_0000]),
+            Ok(())
+        );
+        assert!(<FirstGroup as ReadProperty<[u32; 1]>>::validate(&[0x1000_0000]).is_err());
+    }
+
+    #[test]
+    fn optional_enum_reads_absent_as_none() {
+        type Field = UmpOptionalEnum<Parity, 0, 3, 2, 0b11>;
+        assert_eq!(<Field as ReadProperty<[u32; 1]>>::read(&[0b1100]), None);
+        assert_eq!(
+            <Field as ReadProperty<[u32; 1]>>::read(&[0b0100]),
+            Some(Parity::Odd)
+        );
+    }
+
+    #[test]
+    fn optional_bits_write_none_clears_the_value() {
+        type Channel = UmpOptionalBits<u4, 0, 19, 16, 0, 21, 20, 0, 1>;
+        let mut buffer = [0x000F_0000_u32];
+        <Channel as WriteProperty<[u32; 1]>>::write(&mut buffer, None);
+        assert_eq!(buffer, [0x0010_0000]);
+        assert_eq!(<Channel as ReadProperty<[u32; 1]>>::read(&buffer), None);
+    }
+
+    #[test]
+    fn optional_bits_write_some_sets_the_selector() {
+        type Channel = UmpOptionalBits<u4, 0, 19, 16, 0, 21, 20, 0, 1>;
+        let mut buffer = [0x0010_0000_u32];
+        <Channel as WriteProperty<[u32; 1]>>::write(&mut buffer, Some(u4::new(0x5)));
+        assert_eq!(buffer, [0x0005_0000]);
+        assert_eq!(
+            <Channel as ReadProperty<[u32; 1]>>::read(&buffer),
+            Some(u4::new(0x5))
+        );
+    }
+
+    #[test]
+    fn optional_u14_round_trip() {
+        type Bank = UmpOptionalU14<1, 0, 8, 0, 0, 0, 1, 0>;
+        let mut buffer = [0x0_u32, 0x0];
+        <Bank as WriteProperty<[u32; 2]>>::write(&mut buffer, Some(u14::new(0x3F80)));
+        assert_eq!(buffer, [0x1, 0x0000_7F00]);
+        assert_eq!(
+            <Bank as ReadProperty<[u32; 2]>>::read(&buffer),
+            Some(u14::new(0x3F80))
+        );
+        <Bank as WriteProperty<[u32; 2]>>::write(&mut buffer, None);
+        assert_eq!(buffer, [0x0, 0x0]);
+    }
 
     #[test]
     fn width_mask_covers_the_field() {
