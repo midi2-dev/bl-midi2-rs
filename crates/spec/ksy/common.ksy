@@ -3,7 +3,6 @@ meta:
   id: common
   title: Shared UMP enumerations
   bit-endian: be
-  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}
 doc: Enumerations shared by several message groups.
 enums:
   # NOTE: System Exclusive (7-bit and 8-bit) call this field "status", Flex

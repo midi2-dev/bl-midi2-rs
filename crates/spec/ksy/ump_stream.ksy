@@ -5,7 +5,6 @@ meta:
   endian: be
   bit-endian: be
   imports: [common]
-  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}
   -midi2-dispatch: [status]
 doc: |
   UMP Stream messages discover and configure UMP endpoints and their

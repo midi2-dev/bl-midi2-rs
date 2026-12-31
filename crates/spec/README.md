@@ -79,11 +79,16 @@ compiler ignores keys starting with `-`, so the extensions don't affect it.
 
 ### Extension keys
 
-On a group file's `meta`:
+On `ump.ksy`'s `meta`, and no other file's, so the revision is written once:
 
 | Key | Meaning |
 |---|---|
 | `-midi2-spec: {document, version, date}` | The specification described. |
+
+On a group file's `meta`:
+
+| Key | Meaning |
+|---|---|
 | `-midi2-dispatch: [field, …]` | The fields whose constants tell the group's messages apart, most significant first. Each `switch-on` case key is their constants concatenated. |
 
 On a message type:

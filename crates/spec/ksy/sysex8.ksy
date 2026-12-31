@@ -5,7 +5,6 @@ meta:
   endian: be
   bit-endian: be
   imports: [common]
-  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}
 doc: |
   A System Exclusive 8 message carries 8-bit payload bytes in one or more
   128-bit UMPs. It has no MIDI 1.0 byte stream form.

@@ -27,7 +27,7 @@ pub fn load_files(files: &[File]) -> Result<Spec, Error> {
     for file in files {
         let document = yaml::parse(file.id, file.source)?;
         let root = Node::root(file.id, &document);
-        check_meta_id(root, file.id)?;
+        check_meta(root, file.id)?;
         match file.id {
             "common" => common_enums = enums(root)?,
             "ump" => {}
@@ -64,7 +64,6 @@ const META_KEYS: &[&str] = &[
     "endian",
     "bit-endian",
     "imports",
-    "-midi2-spec",
     "-midi2-dispatch",
 ];
 const MESSAGE_KEYS: &[&str] = &[
@@ -103,19 +102,49 @@ const DERIVED_KEYS: &[&str] = &[
 ];
 const ENUM_VALUE_KEYS: &[&str] = &["id", "doc", "doc-ref", "-midi2-default", "-midi2-payload"];
 
-/// Fails unless the file's `meta/id` is its name.
-fn check_meta_id(root: Node<'_, '_>, id: &str) -> Result<(), Error> {
+const SPEC_KEYS: &[&str] = &["document", "version", "date"];
+
+/// Fails unless the file's `meta/id` is its name, and only `ump` says which
+/// specification is described.
+fn check_meta(root: Node<'_, '_>, id: &str) -> Result<(), Error> {
     let meta = root.require("meta")?;
     root.with_child("meta", meta, |meta| {
-        let meta_id = meta.require_text("id")?;
-        if meta_id == id {
-            Ok(())
-        } else {
-            Err(meta.error(format!(
-                "`meta/id` is `{meta_id}`, not the file name `{id}`"
-            )))
-        }
+        check_meta_id(meta, id)?;
+        check_spec(meta, id)
     })
+}
+
+/// Fails unless `meta/id` is the file name `id`.
+fn check_meta_id(meta: Node<'_, '_>, id: &str) -> Result<(), Error> {
+    let meta_id = meta.require_text("id")?;
+    if meta_id == id {
+        Ok(())
+    } else {
+        Err(meta.error(format!(
+            "`meta/id` is `{meta_id}`, not the file name `{id}`"
+        )))
+    }
+}
+
+/// Fails unless `meta/-midi2-spec` names the specification in the `ump` file,
+/// and appears in no other.
+fn check_spec(meta: Node<'_, '_>, id: &str) -> Result<(), Error> {
+    match (id, meta.get("-midi2-spec")?) {
+        ("ump", Some(spec)) => meta.with_child("-midi2-spec", spec, check_spec_fields),
+        ("ump", None) => Err(meta.error("Missing key `-midi2-spec`")),
+        (_, Some(_)) => Err(meta
+            .error("`-midi2-spec` belongs in `ump.ksy` alone, so the specification is named once")),
+        (_, None) => Ok(()),
+    }
+}
+
+/// Fails unless `-midi2-spec` has exactly a document, version and date.
+fn check_spec_fields(spec: Node<'_, '_>) -> Result<(), Error> {
+    spec.check_keys(SPEC_KEYS)?;
+    for key in SPEC_KEYS {
+        spec.require_text(key)?;
+    }
+    Ok(())
 }
 
 /// A group of messages, and the cases of its `switch-on`.

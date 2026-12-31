@@ -4,7 +4,6 @@ meta:
   title: MIDI 2.0 Channel Voice Messages
   endian: be
   bit-endian: be
-  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}
   -midi2-dispatch: [status]
 doc: MIDI 2.0 Channel Voice messages, with higher resolution data than MIDI 1.0.
 doc-ref: M2-104-UM §7.4

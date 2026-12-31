@@ -8,7 +8,6 @@ meta:
   title: MIDI 1.0 Channel Voice Messages
   endian: be
   bit-endian: be
-  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}
   -midi2-dispatch: [status]
 doc: |
   MIDI 1.0 Channel Voice messages in a UMP. They carry the same data as the
