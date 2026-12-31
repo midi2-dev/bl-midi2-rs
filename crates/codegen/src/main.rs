@@ -166,6 +166,7 @@ mod top_level {
         ("channel_voice2", false),
         ("sysex7", true),
         ("sysex8", false),
+        ("mixed_data_set", false),
         ("system_common", true),
         ("ump_stream", false),
         ("utility", false),

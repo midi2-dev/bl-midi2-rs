@@ -17,6 +17,8 @@ pub enum UmpMessage<B: crate::buffer::Ump> {
     Sysex7(crate::sysex7::Sysex7<B>),
     #[cfg(feature = "sysex8")]
     Sysex8(crate::sysex8::Sysex8<B>),
+    #[cfg(feature = "mixed-data-set")]
+    MixedDataSet(crate::mixed_data_set::MixedDataSet<B>),
     #[cfg(feature = "system-common")]
     SystemCommon(crate::system_common::SystemCommon<B>),
     #[cfg(feature = "ump-stream")]
@@ -37,6 +39,8 @@ impl<B: crate::buffer::Ump> crate::traits::Data<B> for UmpMessage<B> {
             UmpMessage::Sysex7(m) => crate::traits::Data::data(m),
             #[cfg(feature = "sysex8")]
             UmpMessage::Sysex8(m) => crate::traits::Data::data(m),
+            #[cfg(feature = "mixed-data-set")]
+            UmpMessage::MixedDataSet(m) => crate::traits::Data::data(m),
             #[cfg(feature = "system-common")]
             UmpMessage::SystemCommon(m) => crate::traits::Data::data(m),
             #[cfg(feature = "ump-stream")]
@@ -59,6 +63,8 @@ impl<B: crate::buffer::Ump> crate::Packets for UmpMessage<B> {
             UmpMessage::Sysex7(m) => crate::Packets::packets(m),
             #[cfg(feature = "sysex8")]
             UmpMessage::Sysex8(m) => crate::Packets::packets(m),
+            #[cfg(feature = "mixed-data-set")]
+            UmpMessage::MixedDataSet(m) => crate::Packets::packets(m),
             #[cfg(feature = "system-common")]
             UmpMessage::SystemCommon(m) => crate::Packets::packets(m),
             #[cfg(feature = "ump-stream")]
@@ -92,6 +98,10 @@ impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::FromBuffer<A>
             #[cfg(feature = "sysex8")]
             UmpMessage::Sysex8(m) => {
                 UmpMessage::Sysex8(crate::traits::RebufferFrom::rebuffer_from(m))
+            }
+            #[cfg(feature = "mixed-data-set")]
+            UmpMessage::MixedDataSet(m) => {
+                UmpMessage::MixedDataSet(crate::traits::RebufferFrom::rebuffer_from(m))
             }
             #[cfg(feature = "system-common")]
             UmpMessage::SystemCommon(m) => {
@@ -134,6 +144,10 @@ impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::TryFromBuffer
             #[cfg(feature = "sysex8")]
             UmpMessage::Sysex8(m) => {
                 UmpMessage::Sysex8(crate::traits::TryRebufferFrom::try_rebuffer_from(m)?)
+            }
+            #[cfg(feature = "mixed-data-set")]
+            UmpMessage::MixedDataSet(m) => {
+                UmpMessage::MixedDataSet(crate::traits::TryRebufferFrom::try_rebuffer_from(m)?)
             }
             #[cfg(feature = "system-common")]
             UmpMessage::SystemCommon(m) => {

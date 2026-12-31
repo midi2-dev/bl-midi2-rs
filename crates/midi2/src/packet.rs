@@ -15,6 +15,8 @@ pub enum Packet {
     Sysex7(crate::sysex7::Packet),
     #[cfg(feature = "sysex8")]
     Sysex8(crate::sysex8::Packet),
+    #[cfg(feature = "mixed-data-set")]
+    MixedDataSet(crate::mixed_data_set::MixedDataSet<[u32; 4]>),
     #[cfg(feature = "system-common")]
     SystemCommon(crate::system_common::Packet),
     #[cfg(feature = "ump-stream")]
@@ -39,6 +41,8 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for Packet {
         use crate::sysex8;
         #[cfg(feature = "system-common")]
         use crate::system_common;
+        #[cfg(feature = "mixed-data-set")]
+        use crate::traits::TryRebufferInto;
         #[cfg(feature = "ump-stream")]
         use crate::ump_stream;
         #[cfg(feature = "utility")]
@@ -58,7 +62,20 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for Packet {
             #[cfg(feature = "sysex7")]
             sysex7::UMP_MESSAGE_TYPE => Ok(sysex7::Packet::try_from(data)?.into()),
             #[cfg(feature = "sysex8")]
-            sysex8::UMP_MESSAGE_TYPE => Ok(sysex8::Packet::try_from(data)?.into()),
+            sysex8::UMP_MESSAGE_TYPE => {
+                #[cfg(feature = "mixed-data-set")]
+                if matches!(
+                    u8::from(data[0].nibble(2)),
+                    crate::mixed_data_set::HEADER_STATUS | crate::mixed_data_set::PAYLOAD_STATUS
+                ) {
+                    let message: crate::mixed_data_set::MixedDataSet<[u32; 4]> =
+                        crate::mixed_data_set::MixedDataSet::try_from(data)?
+                            .try_rebuffer_into()
+                            .expect("a packet has four words");
+                    return Ok(message.into());
+                }
+                Ok(sysex8::Packet::try_from(data)?.into())
+            }
             #[cfg(feature = "system-common")]
             system_common::UMP_MESSAGE_TYPE => Ok(system_common::Packet::try_from(data)?.into()),
             #[cfg(feature = "ump-stream")]

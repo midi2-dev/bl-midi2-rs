@@ -28,7 +28,19 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for UmpMessage<&'a [u32]> {
             #[cfg(feature = "sysex7")]
             crate::sysex7::UMP_MESSAGE_TYPE => Sysex7(crate::sysex7::Sysex7::try_from(buffer)?),
             #[cfg(feature = "sysex8")]
-            crate::sysex8::UMP_MESSAGE_TYPE => Sysex8(crate::sysex8::Sysex8::try_from(buffer)?),
+            crate::sysex8::UMP_MESSAGE_TYPE => {
+                #[cfg(feature = "mixed-data-set")]
+                if matches!(
+                    u8::from(buffer[0].nibble(2)),
+                    crate::mixed_data_set::HEADER_STATUS | crate::mixed_data_set::PAYLOAD_STATUS
+                ) {
+                    MixedDataSet(crate::mixed_data_set::MixedDataSet::try_from(buffer)?)
+                } else {
+                    Sysex8(crate::sysex8::Sysex8::try_from(buffer)?)
+                }
+                #[cfg(not(feature = "mixed-data-set"))]
+                Sysex8(crate::sysex8::Sysex8::try_from(buffer)?)
+            }
             #[cfg(feature = "system-common")]
             crate::system_common::UMP_MESSAGE_TYPE => {
                 SystemCommon(crate::system_common::SystemCommon::try_from(buffer)?)
