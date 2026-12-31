@@ -6,9 +6,8 @@ message, written in [Kaitai Struct](https://kaitai.io) (`.ksy`).
 The description follows the MIDI Association's _Universal MIDI Packet (UMP)
 Format and MIDI 2.0 Protocol_ specification, M2-104-UM v1.1.2 (2023-10-27).
 It is the single source for the messages of the [`midi2`](https://crates.io/crates/midi2)
-crate, whose Rust code is generated from it, and it is meant to serve other
-implementations too: a Zig library built with `comptime`, a C++ one built with
-reflection, or the parsers Kaitai's own compiler generates.
+crate, whose Rust code is generated from it. Kaitai's own compiler can also
+generate read-only parsers from it.
 
 ## Contents
 
