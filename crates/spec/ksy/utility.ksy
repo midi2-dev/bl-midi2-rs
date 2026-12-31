@@ -4,7 +4,6 @@ meta:
   title: Utility Messages
   endian: be
   bit-endian: be
-  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}
   -midi2-dispatch: [status]
 doc: |
   Utility messages carry timing information: jitter reduction timestamps and

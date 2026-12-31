@@ -5,7 +5,6 @@ meta:
   endian: be
   bit-endian: be
   imports: [common]
-  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}
 doc: |
   A System Exclusive message carries the same payload as a MIDI 1.0 System
   Exclusive message, without the 0xF0 and 0xF7 bracketing bytes, in one or

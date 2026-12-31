@@ -60,6 +60,32 @@ fn unknown_extension_keys_are_rejected() {
 }
 
 #[test]
+fn only_ump_names_the_specification() {
+    let error = error_with(
+        "utility",
+        "  -midi2-dispatch: [status]",
+        "  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}\n  -midi2-dispatch: [status]",
+    );
+    assert_contains(error, "`-midi2-spec` belongs in `ump.ksy` alone");
+}
+
+#[test]
+fn ump_names_the_specification() {
+    let error = error_with(
+        "ump",
+        "  -midi2-spec: {document: M2-104-UM, version: 1.1.2, date: '2023-10-27'}\n",
+        "",
+    );
+    assert_contains(error, "Missing key `-midi2-spec`");
+}
+
+#[test]
+fn the_specification_has_a_version() {
+    let error = error_with("ump", "version: 1.1.2, ", "");
+    assert_contains(error, "Missing key `version`");
+}
+
+#[test]
 fn cases_match_dispatch_constants() {
     let error = error_with(
         "utility",
