@@ -22,6 +22,20 @@ jobs:
     - name: Run no features
       run: cargo test --all-targets --verbose --no-default-features
 
+  features:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cargo-hack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      # NOTE: --workspace checks each package on its own, so features enabled by
+      # the examples can't hide a feature that doesn't build alone. The fuzz
+      # targets are left out, as in the test job.
+      - name: Check every feature
+        run: cargo hack check --workspace --exclude midi2-fuzz --each-feature --no-dev-deps
+
   codegen:
     runs-on: ubuntu-latest
     steps:
