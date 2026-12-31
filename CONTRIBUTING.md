@@ -272,7 +272,7 @@ fields fill their packet exactly and stay inside one 32-bit word,
 constants fit their fields, every message has a dispatch case, references resolve, and so on.
 [`tests/profile.rs`](crates/spec/tests/profile.rs) breaks each rule once to show that its check fires.
 
-Nothing in the model is Rust-specific: a Zig or C++ port can start from the same `.ksy` files.
+Nothing in the model is Rust-specific.
 
 ### 3. The generator
 
