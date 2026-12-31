@@ -155,12 +155,12 @@ Commit with that in mind:
 The [justfile](justfile) holds the project's development commands.
 Run `just` on its own to list them.
 
-| Command         | What it does                                                                          |
-| --------------- | ------------------------------------------------------------------------------------- |
-| `just build`    | Builds the whole project. Arguments go to `cargo build`.                              |
-| `just test`     | Tests the whole project. Arguments go to `cargo test`.                                |
-| `just generate` | Regenerates the message code (see below). `just generate --check` only checks it.     |
-| `just fuzz`     | Runs each sysex fuzz target for 60 seconds. `just fuzz 600` runs each for 10 minutes. |
+| Command         | What it does                                                                 |
+| --------------- | ---------------------------------------------------------------------------- |
+| `just build`    | Builds the whole project. Arguments go to `cargo build`.                     |
+| `just test`     | Tests the whole project. Arguments go to `cargo test`.                       |
+| `just generate` | Regenerates the message code (see below). `--check` only checks it.          |
+| `just fuzz`     | Runs each sysex fuzz target for 60 seconds; `just fuzz 600`, for 10 minutes. |
 
 "The whole project" is every crate in the workspace but the fuzz targets,
 which only cargo-fuzz can build.
@@ -222,11 +222,17 @@ from its description in the spec to the Rust you call.
 
 ### The workspace
 
-| Crate           | Path                               | Published | What it holds                                                                                                        |
-| --------------- | ---------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
-| `midi2`         | [`crates/midi2`](crates/midi2)     | yes       | The library: buffers, traits, message types and their codecs.                                                        |
-| `midi2-spec`    | [`crates/spec`](crates/spec)       | yes       | The description of every UMP message in [Kaitai Struct](https://kaitai.io), and a loader that reads it into a model. |
-| `midi2-codegen` | [`crates/codegen`](crates/codegen) | no        | Reads that model and writes the Rust for each message.                                                               |
+| Crate             | What it holds                                                            |
+| ----------------- | ------------------------------------------------------------------------ |
+| [`midi2`]         | The library: buffers, traits, message types and their codecs.            |
+| [`midi2-spec`]    | Every UMP message described in Kaitai Struct, and a loader into a model. |
+| [`midi2-codegen`] | Reads that model and writes the Rust for each message.                   |
+
+[`midi2`]: crates/midi2
+[`midi2-spec`]: crates/spec
+[`midi2-codegen`]: crates/codegen
+
+`midi2` and `midi2-spec` are published to crates.io; `midi2-codegen` isn't.
 
 `midi2` doesn't depend on the other two:
 the code they produce is checked in, so building `midi2` runs no generator.
