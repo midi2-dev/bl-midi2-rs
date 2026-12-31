@@ -77,15 +77,10 @@ impl<'a, B: Buffer> ReadProperty<'a, B> for Sysex7BytesEndByte {
     fn read(_buffer: &'a B) -> Self::Type {}
     fn validate(buffer: &B) -> Result<(), InvalidData> {
         match <B::Unit as UnitPrivate>::UNIT_ID {
-            UNIT_ID_U8 => {
-                // NOTE: the payload is 7 bit, so the first byte after the start byte
-                // with its high bit set must be the end byte.
-                match buffer.specialise_u8()[1..].iter().find(|b| **b & 0x80 != 0) {
-                    Some(&END_BYTE) => Ok(()),
-                    Some(_) => Err(InvalidData(ERR_INVALID_PAYLOAD_BYTE)),
-                    None => Err(InvalidData(ERR_NO_END_BYTE)),
-                }
+            UNIT_ID_U8 if !buffer.specialise_u8().contains(&END_BYTE) => {
+                Err(InvalidData(ERR_NO_END_BYTE))
             }
+            UNIT_ID_U8 => Ok(()),
             UNIT_ID_U32 => Ok(()),
             _ => unreachable!(),
         }
@@ -152,6 +147,7 @@ impl<'a, B: Buffer> ReadProperty<'a, B> for ValidPacketSizes {
                 .as_chunks::<2>()
                 .0
                 .iter()
+                .take_while(|p| u8::from(p[0].nibble(0)) == UMP_MESSAGE_TYPE)
                 .any(|p| u8::from(p[0].nibble(3)) > 6)
         {
             Err(InvalidData(ERR_INVALID_PACKET_SIZE))
@@ -162,6 +158,58 @@ impl<'a, B: Buffer> ReadProperty<'a, B> for ValidPacketSizes {
 }
 
 impl<B: Buffer + BufferMut> WriteProperty<B> for ValidPacketSizes {
+    fn write(_buffer: &mut B, _v: Self::Type) {}
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
+        Ok(())
+    }
+    fn default() -> Self::Type {}
+}
+
+/// Every payload byte is 7 bit: its high bit is zero (M2-104-UM §7.7).
+///
+/// NOTE: validated after the end byte, packet statuses and packet sizes, which bound the
+/// payload this checks.
+struct ValidPayloadBytes;
+
+impl<B: Buffer> Property<B> for ValidPayloadBytes {
+    type Type = ();
+}
+
+impl<'a, B: Buffer> ReadProperty<'a, B> for ValidPayloadBytes {
+    fn read(_buffer: &'a B) -> Self::Type {}
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        let is_7_bit = |octet: u8| octet & 0x80 == 0;
+        let valid = match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => {
+                let bytes = buffer.specialise_u8();
+                let end = bytes
+                    .iter()
+                    .position(|b| *b == END_BYTE)
+                    .expect("The end byte is validated first");
+                bytes[1..end].iter().copied().all(is_7_bit)
+            }
+            UNIT_ID_U32 => {
+                let words = buffer.specialise_u32();
+                let message_packets = words
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
+                    .count();
+                sysex_ump::payload_octets::<Sysex7Layout>(&words[..message_packets * 2])
+                    .all(is_7_bit)
+            }
+            _ => unreachable!(),
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(InvalidData(ERR_INVALID_PAYLOAD_BYTE))
+        }
+    }
+}
+
+impl<B: Buffer + BufferMut> WriteProperty<B> for ValidPayloadBytes {
     fn write(_buffer: &mut B, _v: Self::Type) {}
     fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
@@ -2056,7 +2104,10 @@ mod tests {
 
     #[test]
     fn try_from_bytes_with_non_7_bit_payload_byte() {
-        assert!(Sysex7::try_from(&[0xF0_u8, 0x80, 0xF7][..]).is_err());
+        assert_eq!(
+            Sysex7::try_from(&[0xF0_u8, 0x80, 0xF7][..]),
+            Err(crate::error::InvalidData(ERR_INVALID_PAYLOAD_BYTE)),
+        );
     }
 
     #[test]
@@ -2193,5 +2244,39 @@ mod tests {
         let mut payload = message.payload();
         assert_eq!(payload.nth(12), Some(u7::new(0x0C)));
         assert_eq!(payload.len(), 17);
+    }
+
+    #[test]
+    fn try_from_ump_with_non_7_bit_payload_byte() {
+        assert_eq!(
+            Sysex7::try_from(&[0x3002_0180_u32, 0x0000_0000][..]),
+            Err(crate::error::InvalidData(ERR_INVALID_PAYLOAD_BYTE)),
+        );
+    }
+
+    #[test]
+    fn try_from_ump_with_non_7_bit_payload_byte_in_later_packet() {
+        assert_eq!(
+            Sysex7::try_from(
+                &[
+                    0x3016_0001_u32,
+                    0x0203_0405,
+                    0x3026_0607,
+                    0x0809_0A0B,
+                    0x3033_0C0D,
+                    0x8E00_0000,
+                ][..]
+            ),
+            Err(crate::error::InvalidData(ERR_INVALID_PAYLOAD_BYTE)),
+        );
+    }
+
+    #[test]
+    fn try_from_ump_with_7_bit_payload_bytes_followed_by_other_data() {
+        assert_eq!(
+            Sysex7::try_from(&[0x3002_017F_u32, 0x0000_0000, 0x40FF_FFFF, 0xFFFF_FFFF][..])
+                .map(|message| message.data().len()),
+            Ok(2),
+        );
     }
 }

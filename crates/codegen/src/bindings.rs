@@ -399,6 +399,10 @@ fn sysex7_properties(message: &Message) -> Vec<Property> {
             ident("valid_packet_sizes"),
             quote! { crate::sysex7::ValidPacketSizes },
         ),
+        Property::constant(
+            ident("valid_payload_bytes"),
+            quote! { crate::sysex7::ValidPayloadBytes },
+        ),
         Property::value(
             ident("group"),
             quote! { crate::sysex7::GroupProperty },

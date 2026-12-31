@@ -130,6 +130,15 @@ pub fn payload_len<L: Layout>(words: &[u32]) -> usize {
     packets::<L>(words).map(packet_payload_len::<L>).sum()
 }
 
+/// The raw octets of the payload bytes in the packets of `words`, before they are read as
+/// the layout's bytes.
+#[cfg(feature = "sysex7")]
+pub fn payload_octets<L: Layout>(words: &[u32]) -> impl Iterator<Item = u8> + '_ {
+    packets::<L>(words).flat_map(|packet| {
+        (0..packet_payload_len::<L>(packet)).map(move |index| read_octet::<L>(packet, index))
+    })
+}
+
 /// The words a compact message with `payload_len` payload bytes takes: one packet at least.
 pub fn words_for_payload<L: Layout>(payload_len: usize) -> usize {
     L::PACKET_WORDS * payload_len.div_ceil(L::MAX_PAYLOAD).max(1)

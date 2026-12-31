@@ -34,6 +34,10 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for Packet {
 
         status_from_data(data)?;
 
+        if sysex_ump::payload_octets::<Sysex7Layout>(&data[..2]).any(|octet| octet & 0x80 != 0) {
+            return Err(error::InvalidData(sysex7::ERR_INVALID_PAYLOAD_BYTE));
+        }
+
         Ok(Packet({
             let mut buffer = [0x0; 2];
             let sz = 2.min(data.len());
@@ -369,5 +373,13 @@ mod tests {
         iter.next();
         assert_eq!(iter.size_hint(), (2, Some(2)));
         assert_eq!(iter.count(), 2);
+    }
+
+    #[test]
+    fn construction_non_7_bit_payload_byte() {
+        assert_eq!(
+            Packet::try_from(&[0x3006_0102, 0x0304_0580][..]),
+            Err(error::InvalidData(sysex7::ERR_INVALID_PAYLOAD_BYTE)),
+        );
     }
 }

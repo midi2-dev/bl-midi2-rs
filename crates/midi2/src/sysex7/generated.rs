@@ -42,6 +42,7 @@ impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for Sysex7<&'a 
         crate::detail::property::validate::<crate::sysex7::Sysex7BytesEndByte, &[U]>(&buffer)?;
         crate::detail::property::validate::<crate::sysex7::ConsistentStatuses, &[U]>(&buffer)?;
         crate::detail::property::validate::<crate::sysex7::ValidPacketSizes, &[U]>(&buffer)?;
+        crate::detail::property::validate::<crate::sysex7::ValidPayloadBytes, &[U]>(&buffer)?;
         crate::detail::property::validate::<crate::sysex7::GroupProperty, &[U]>(&buffer)?;
         Ok(Sysex7(buffer))
     }
@@ -113,6 +114,9 @@ impl<
         crate::detail::property::write_default::<crate::sysex7::ValidPacketSizes, B>(
             buffer_ref_mut,
         );
+        crate::detail::property::write_default::<crate::sysex7::ValidPayloadBytes, B>(
+            buffer_ref_mut,
+        );
         crate::detail::property::write_default::<crate::sysex7::GroupProperty, B>(buffer_ref_mut);
         Sysex7::<B>(buffer)
     }
@@ -140,6 +144,9 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
             buffer_ref_mut,
         );
         crate::detail::property::write_default::<crate::sysex7::ValidPacketSizes, B>(
+            buffer_ref_mut,
+        );
+        crate::detail::property::write_default::<crate::sysex7::ValidPayloadBytes, B>(
             buffer_ref_mut,
         );
         crate::detail::property::write_default::<crate::sysex7::GroupProperty, B>(buffer_ref_mut);
@@ -173,6 +180,9 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
         crate::detail::property::write_default::<crate::sysex7::ValidPacketSizes, B>(
             buffer_ref_mut,
         );
+        crate::detail::property::write_default::<crate::sysex7::ValidPayloadBytes, B>(
+            buffer_ref_mut,
+        );
         crate::detail::property::write_default::<crate::sysex7::GroupProperty, B>(buffer_ref_mut);
         Ok(Sysex7::<B>(buffer))
     }
@@ -199,6 +209,9 @@ impl<const SIZE: usize, U: crate::buffer::Unit> Sysex7<[U; SIZE]> {
             buffer_ref_mut,
         );
         crate::detail::property::write_default::<crate::sysex7::ValidPacketSizes, [U; SIZE]>(
+            buffer_ref_mut,
+        );
+        crate::detail::property::write_default::<crate::sysex7::ValidPayloadBytes, [U; SIZE]>(
             buffer_ref_mut,
         );
         crate::detail::property::write_default::<crate::sysex7::GroupProperty, [U; SIZE]>(
@@ -232,6 +245,9 @@ impl<
             buffer_ref_mut,
         );
         crate::detail::property::write_default::<crate::sysex7::ValidPacketSizes, B>(
+            buffer_ref_mut,
+        );
+        crate::detail::property::write_default::<crate::sysex7::ValidPayloadBytes, B>(
             buffer_ref_mut,
         );
         crate::detail::property::write_default::<crate::sysex7::GroupProperty, B>(buffer_ref_mut);

@@ -63,6 +63,7 @@ impl<'a, B: Ump> ReadProperty<'a, B> for ValidPacketSizes {
             .as_chunks::<4>()
             .0
             .iter()
+            .take_while(|p| u8::from(p[0].nibble(0)) == UMP_MESSAGE_TYPE)
             .any(|p| !(1..=14).contains(&u8::from(p[0].nibble(3))))
         {
             Err(InvalidData(ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES))
@@ -1880,6 +1881,15 @@ mod tests {
         message.splice_payload(
             core::iter::empty(),
             (Bound::Included(3), Bound::Excluded(2)),
+        );
+    }
+
+    #[test]
+    fn try_from_slice_followed_by_other_data() {
+        assert_eq!(
+            Sysex8::try_from(&[0x5001_0000, 0x0, 0x0, 0x0, 0x40FF_FFFF, 0xFFFF_FFFF][..])
+                .map(|message| message.data().len()),
+            Ok(4),
         );
     }
 }
