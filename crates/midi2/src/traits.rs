@@ -570,7 +570,8 @@ pub trait Sysex<B: crate::buffer::Buffer> {
     ///
     /// # Fails
     ///
-    /// If the underlying buffer cannot resize to accommodate the new data.
+    /// If the underlying buffer cannot resize to accommodate the new data. The payload is
+    /// then left empty.
     ///
     /// # Panics
     ///
@@ -602,7 +603,8 @@ pub trait Sysex<B: crate::buffer::Buffer> {
     ///
     /// # Fails
     ///
-    /// When the underlying buffer cannot resize to accommodate the new data.
+    /// When the underlying buffer cannot resize to accommodate the new data. The payload is
+    /// then left empty.
     fn try_append_payload<D>(
         &mut self,
         data: D,
@@ -616,6 +618,10 @@ pub trait Sysex<B: crate::buffer::Buffer> {
 
     /// Replaces the specified payload range with the given `data` iterator.
     /// `data` does not need to be the same length as range.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `range` starts after it ends, or ends after the payload.
     fn splice_payload<D, R>(&mut self, data: D, range: R)
     where
         D: core::iter::Iterator<Item = Self::Byte>,
@@ -624,7 +630,15 @@ pub trait Sysex<B: crate::buffer::Buffer> {
 
     /// Attempt to replace the specified payload range with the given `data` iterator.
     /// `data` does not need to be the same length as range.
-    /// Fails if the underlying buffer cannot resize to accommodate the new data.
+    ///
+    /// # Fails
+    ///
+    /// If the underlying buffer cannot resize to accommodate the new data. The payload is
+    /// then left empty.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `range` starts after it ends, or ends after the payload.
     fn try_splice_payload<D, R>(
         &mut self,
         data: D,
@@ -649,7 +663,8 @@ pub trait Sysex<B: crate::buffer::Buffer> {
     ///
     /// # Fails
     ///
-    /// When the underlying buffer cannot resize to accommodate the new data.
+    /// When the underlying buffer cannot resize to accommodate the new data. The payload is
+    /// then left empty.
     fn try_append_byte(
         &mut self,
         byte: Self::Byte,
@@ -664,41 +679,35 @@ pub trait Sysex<B: crate::buffer::Buffer> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SysexTryResizeError(pub usize);
 
+/// The primitives [`detail::sysex_splice`](crate::detail::sysex_splice) builds a splice from.
+///
+/// [`byte`](Self::byte) and [`write_byte`](Self::write_byte) index a *compact* payload:
+/// one that fills each packet in turn, as [`compact`](Self::compact) leaves it.
 pub(crate) trait SysexInternal<B: crate::buffer::Buffer>: Sysex<B> {
-    // Ensure that the payload optimally fills the underlying buffer.
+    /// Move the payload so that it fills each packet in turn.
     fn compact(&mut self)
     where
         B: crate::buffer::BufferMut;
 
-    // resize the underlying buffer to accommodate the requested amount
-    // of bytes. The newly allocated data should be assumed to be
-    // written to immediately after this call - so it doesn't matter
-    // if we leave the buffer dirty.
+    /// Resize the compact payload to `payload_size` bytes.
+    ///
+    /// Bytes gained are left unspecified: the caller writes them next.
     fn resize(&mut self, payload_size: usize)
     where
         B: crate::buffer::BufferMut + crate::buffer::BufferResize;
 
-    // fallible version of the above
+    /// Resize the compact payload to `payload_size` bytes, if the buffer has room.
+    ///
+    /// If it hasn't, the payload fills the buffer instead, and the error carries its size.
     fn try_resize(&mut self, payload_size: usize) -> core::result::Result<(), SysexTryResizeError>
     where
         B: crate::buffer::BufferMut + crate::buffer::BufferTryResize;
 
-    // Moves the payload in-place such that the bytes [start, len) move to
-    // position `to`.
-    // This can be used to move the tail forward or backward.
-    // Note that this function does not change the size of the payload,
-    // nor the size of the underlying buffer.
-    // If the tail is moved towards the end of the payload then it overwrites
-    // the bytes at the end. Similarlarly when the tail is move towards the
-    // front, it overwrites the bytes at the start. It will also not zero
-    // the copied-from bytes - these will be left 'dirty'.
-    fn move_payload_tail(&mut self, tail: usize, to: usize)
-    where
-        B: crate::buffer::BufferMut;
+    /// Byte `index` of the compact payload.
+    fn byte(&self, index: usize) -> Self::Byte;
 
-    // write byte into the buffer at the provided index.
-    // NOTE: the caller must ensure the buffer is large enough
-    fn write_datum(&mut self, datum: Self::Byte, payload_index: usize)
+    /// Overwrite byte `index` of the compact payload.
+    fn write_byte(&mut self, index: usize, byte: Self::Byte)
     where
         B: crate::buffer::BufferMut;
 }

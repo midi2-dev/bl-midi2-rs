@@ -1,10 +1,20 @@
 #![doc = include_str!("sysex7/README.md")]
 
 use crate::{
-    buffer::{SpecialiseU32, SpecialiseU8},
-    detail::{helpers as message_helpers, BitOps},
-    traits::{Data, Sysex, SysexInternal},
-    ux::{self, u7},
+    buffer::{
+        Buffer, BufferDefault, BufferMut, BufferResize, BufferTryResize, Bytes, SpecialiseU32,
+        SpecialiseU8, Ump, UnitPrivate, UNIT_ID_U32, UNIT_ID_U8,
+    },
+    detail::{
+        helpers as message_helpers,
+        property::{Property, ReadProperty, WriteProperty},
+        sysex_splice,
+        sysex_ump::{self, Sysex7Layout},
+        BitOps,
+    },
+    error::{BufferOverflow, InvalidData},
+    traits::{Data, MinSize, Size, Sysex, SysexInternal, SysexTryResizeError},
+    ux::{u4, u7},
 };
 
 mod generated;
@@ -17,6 +27,7 @@ pub(crate) const UMP_MESSAGE_TYPE: u8 = 0x3;
 
 const ERR_NO_BEGIN_BYTE: &str = "Sysex messages should begin 0xF0";
 const ERR_NO_END_BYTE: &str = "Sysex messages should end 0xF7";
+const ERR_INVALID_PAYLOAD_BYTE: &str = "Sysex payload bytes should be 7 bit";
 const ERR_INVALID_PACKET_SIZE: &str = "Size field can not exceed 6";
 
 const START_BYTE: u8 = 0xF0;
@@ -27,38 +38,30 @@ const END_BYTE: u8 = 0xF7;
 
 struct Sysex7BytesBeginByte;
 
-impl<B: crate::buffer::Buffer> crate::detail::property::Property<B> for Sysex7BytesBeginByte {
+impl<B: Buffer> Property<B> for Sysex7BytesBeginByte {
     type Type = ();
 }
 
-impl<'a, B: crate::buffer::Buffer> crate::detail::property::ReadProperty<'a, B>
-    for Sysex7BytesBeginByte
-{
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
-                if buffer.specialise_u8()[0] != START_BYTE {
-                    Err(crate::error::InvalidData(ERR_NO_BEGIN_BYTE))
-                } else {
-                    Ok(())
-                }
+impl<'a, B: Buffer> ReadProperty<'a, B> for Sysex7BytesBeginByte {
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 if buffer.specialise_u8()[0] != START_BYTE => {
+                Err(InvalidData(ERR_NO_BEGIN_BYTE))
             }
-            crate::buffer::UNIT_ID_U32 => Ok(()),
+            UNIT_ID_U8 | UNIT_ID_U32 => Ok(()),
             _ => unreachable!(),
         }
     }
     fn read(_buffer: &'a B) -> Self::Type {}
 }
 
-impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for Sysex7BytesBeginByte
-{
+impl<B: Buffer + BufferMut> WriteProperty<B> for Sysex7BytesBeginByte {
     fn write(buffer: &mut B, _: Self::Type) {
-        if <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID == crate::buffer::UNIT_ID_U8 {
+        if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U8 {
             buffer.specialise_u8_mut()[0] = START_BYTE;
         }
     }
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
     }
     fn default() -> Self::Type {}
@@ -66,55 +69,52 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::propert
 
 struct Sysex7BytesEndByte;
 
-impl<B: crate::buffer::Buffer> crate::detail::property::Property<B> for Sysex7BytesEndByte {
+impl<B: Buffer> Property<B> for Sysex7BytesEndByte {
     type Type = ();
 }
 
-impl<'a, B: crate::buffer::Buffer> crate::detail::property::ReadProperty<'a, B>
-    for Sysex7BytesEndByte
-{
+impl<'a, B: Buffer> ReadProperty<'a, B> for Sysex7BytesEndByte {
     fn read(_buffer: &'a B) -> Self::Type {}
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => buffer
-                .specialise_u8()
-                .iter()
-                .position(|b| *b == 0xF7)
-                .map(|_| ())
-                .ok_or(crate::error::InvalidData(ERR_NO_END_BYTE)),
-            crate::buffer::UNIT_ID_U32 => Ok(()),
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => {
+                // NOTE: the payload is 7 bit, so the first byte after the start byte
+                // with its high bit set must be the end byte.
+                match buffer.specialise_u8()[1..].iter().find(|b| **b & 0x80 != 0) {
+                    Some(&END_BYTE) => Ok(()),
+                    Some(_) => Err(InvalidData(ERR_INVALID_PAYLOAD_BYTE)),
+                    None => Err(InvalidData(ERR_NO_END_BYTE)),
+                }
+            }
+            UNIT_ID_U32 => Ok(()),
             _ => unreachable!(),
         }
     }
 }
 
-impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for Sysex7BytesEndByte
-{
+impl<B: Buffer + BufferMut> WriteProperty<B> for Sysex7BytesEndByte {
     fn write(buffer: &mut B, _: Self::Type) {
-        if <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID == crate::buffer::UNIT_ID_U8 {
-            // only called at initialization time.
-            // the payload will be empty
+        if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U8 {
+            // NOTE: only written to a new message, which has an empty payload
             buffer.specialise_u8_mut()[1] = END_BYTE;
         }
     }
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
     }
     fn default() -> Self::Type {}
 }
+
 struct ConsistentStatuses;
 
-impl<B: crate::buffer::Buffer> crate::detail::property::Property<B> for ConsistentStatuses {
+impl<B: Buffer> Property<B> for ConsistentStatuses {
     type Type = ();
 }
 
-impl<'a, B: crate::buffer::Buffer> crate::detail::property::ReadProperty<'a, B>
-    for ConsistentStatuses
-{
+impl<'a, B: Buffer> ReadProperty<'a, B> for ConsistentStatuses {
     fn read(_buffer: &'a B) -> Self::Type {}
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        if <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID == crate::buffer::UNIT_ID_U32 {
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
             message_helpers::validate_sysex_group_statuses(
                 buffer.specialise_u32(),
                 |p| u8::from(p[0].nibble(2)) == 0x0,
@@ -122,18 +122,16 @@ impl<'a, B: crate::buffer::Buffer> crate::detail::property::ReadProperty<'a, B>
                 |p| u8::from(p[0].nibble(2)) == 0x2,
                 |p| u8::from(p[0].nibble(2)) == 0x3,
                 2,
-                crate::ux::u4::new(UMP_MESSAGE_TYPE),
+                u4::new(UMP_MESSAGE_TYPE),
             )?;
         }
         Ok(())
     }
 }
 
-impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for ConsistentStatuses
-{
+impl<B: Buffer + BufferMut> WriteProperty<B> for ConsistentStatuses {
     fn write(_: &mut B, _: Self::Type) {}
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
     }
     fn default() -> Self::Type {}
@@ -141,38 +139,31 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::propert
 
 struct ValidPacketSizes;
 
-impl<B: crate::buffer::Buffer> crate::detail::property::Property<B> for ValidPacketSizes {
+impl<B: Buffer> Property<B> for ValidPacketSizes {
     type Type = ();
 }
 
-impl<'a, B: crate::buffer::Buffer> crate::detail::property::ReadProperty<'a, B>
-    for ValidPacketSizes
-{
+impl<'a, B: Buffer> ReadProperty<'a, B> for ValidPacketSizes {
     fn read(_buffer: &'a B) -> Self::Type {}
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        if <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID == crate::buffer::UNIT_ID_U32 {
-            if buffer
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32
+            && buffer
                 .specialise_u32()
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .any(|p| u8::from(p[0].nibble(3)) > 6)
-            {
-                Err(crate::error::InvalidData(ERR_INVALID_PACKET_SIZE))
-            } else {
-                Ok(())
-            }
+        {
+            Err(InvalidData(ERR_INVALID_PACKET_SIZE))
         } else {
             Ok(())
         }
     }
 }
 
-impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for ValidPacketSizes
-{
+impl<B: Buffer + BufferMut> WriteProperty<B> for ValidPacketSizes {
     fn write(_buffer: &mut B, _v: Self::Type) {}
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
     }
     fn default() -> Self::Type {}
@@ -180,24 +171,24 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::propert
 
 struct GroupProperty;
 
-impl<B: crate::buffer::Buffer> crate::detail::property::Property<B> for GroupProperty {
-    type Type = ux::u4;
+impl<B: Buffer> Property<B> for GroupProperty {
+    type Type = u4;
 }
 
-impl<'a, B: crate::buffer::Buffer> crate::detail::property::ReadProperty<'a, B> for GroupProperty {
+impl<'a, B: Buffer> ReadProperty<'a, B> for GroupProperty {
     fn read(buffer: &'a B) -> Self::Type {
-        if <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID == crate::buffer::UNIT_ID_U32 {
+        if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
             buffer.specialise_u32()[0].nibble(1)
         } else {
             Default::default()
         }
     }
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        if <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID == crate::buffer::UNIT_ID_U32 {
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
             message_helpers::sysex_group_consistent_groups(
                 buffer.specialise_u32(),
                 2,
-                crate::ux::u4::new(UMP_MESSAGE_TYPE),
+                u4::new(UMP_MESSAGE_TYPE),
             )
         } else {
             Ok(())
@@ -205,24 +196,21 @@ impl<'a, B: crate::buffer::Buffer> crate::detail::property::ReadProperty<'a, B> 
     }
 }
 
-impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for GroupProperty
-{
+impl<B: Buffer + BufferMut> WriteProperty<B> for GroupProperty {
     fn write(buffer: &mut B, group: Self::Type) {
-        if <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID == crate::buffer::UNIT_ID_U32 {
-            const TYPE: ux::u4 = ux::u4::new(UMP_MESSAGE_TYPE);
+        if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
             for packet in buffer
                 .specialise_u32_mut()
                 .as_chunks_mut::<2>()
                 .0
                 .iter_mut()
-                .take_while(|packet| packet[0].nibble(0) == TYPE)
+                .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
             {
                 packet[0].set_nibble(1, group);
             }
         }
     }
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
     }
     fn default() -> Self::Type {
@@ -233,25 +221,114 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut> crate::detail::propert
 #[allow(dead_code)]
 struct SysexPayloadPlaceholder;
 
-impl<B: crate::buffer::Buffer> crate::detail::property::Property<B> for SysexPayloadPlaceholder {
+impl<B: Buffer> Property<B> for SysexPayloadPlaceholder {
     type Type = ();
 }
 
 // ***********************************************************************
+// conversions between bytes and UMP
+
+impl<A: Bytes, B: Ump + BufferMut + BufferDefault + BufferResize>
+    crate::traits::FromBytes<Sysex7<A>> for Sysex7<B>
+{
+    fn from_bytes(other: Sysex7<A>) -> Self {
+        convert(&other, resize, set_payload).expect("Resizable buffers don't overflow")
+    }
+}
+
+impl<A: Ump, B: Bytes + BufferMut + BufferDefault + BufferResize> crate::traits::FromUmp<Sysex7<A>>
+    for Sysex7<B>
+{
+    fn from_ump(other: Sysex7<A>) -> Self {
+        convert(&other, resize, set_payload).expect("Resizable buffers don't overflow")
+    }
+}
+
+impl<A: Bytes, B: Ump + BufferMut + BufferDefault + BufferTryResize>
+    crate::traits::TryFromBytes<Sysex7<A>> for Sysex7<B>
+{
+    fn try_from_bytes(other: Sysex7<A>) -> Result<Self, BufferOverflow> {
+        convert(&other, B::try_resize, |message, payload| {
+            message.try_set_payload(payload)
+        })
+    }
+}
+
+impl<A: Ump, B: Bytes + BufferMut + BufferDefault + BufferTryResize>
+    crate::traits::TryFromUmp<Sysex7<A>> for Sysex7<B>
+{
+    fn try_from_ump(other: Sysex7<A>) -> Result<Self, BufferOverflow> {
+        convert(&other, B::try_resize, |message, payload| {
+            message.try_set_payload(payload)
+        })
+    }
+}
+
+/// `other` in a new message of buffer type `B`, sized by `resize` and with its payload
+/// written by `set_payload`.
+fn convert<A, B, R, S>(
+    other: &Sysex7<A>,
+    resize: R,
+    set_payload: S,
+) -> Result<Sysex7<B>, BufferOverflow>
+where
+    A: Buffer,
+    B: Buffer + BufferMut + BufferDefault,
+    R: Fn(&mut B, usize) -> Result<(), BufferOverflow>,
+    S: Fn(&mut Sysex7<B>, PayloadIterator<'_>) -> Result<(), BufferOverflow>,
+{
+    let mut buffer = B::default();
+    resize(&mut buffer, <Sysex7<B> as MinSize<B>>::MIN_SIZE)?;
+    write_properties(&other.0, &mut buffer);
+    let mut message = Sysex7(buffer);
+    set_payload(&mut message, other.payload())?;
+    Ok(message)
+}
+
+/// Resize a resizable buffer, as [`convert`] takes it.
+fn resize<B: BufferResize>(buffer: &mut B, size: usize) -> Result<(), BufferOverflow> {
+    buffer.resize(size);
+    Ok(())
+}
+
+/// Set the payload of a message with a resizable buffer, as [`convert`] takes it.
+fn set_payload<B: Buffer + BufferMut + BufferResize>(
+    message: &mut Sysex7<B>,
+    payload: PayloadIterator<'_>,
+) -> Result<(), BufferOverflow> {
+    message.set_payload(payload);
+    Ok(())
+}
+
+/// Write the properties of a new message to `buffer`, keeping the group of `other`.
+fn write_properties<A: Buffer, B: Buffer + BufferMut>(other: &A, buffer: &mut B) {
+    type MessageType =
+        crate::detail::fields::Constant<crate::detail::fields::MessageTypeError, 0, 31, 28, 0x3>;
+    <MessageType as WriteProperty<B>>::write(buffer, ());
+    <Sysex7BytesBeginByte as WriteProperty<B>>::write(buffer, ());
+    <Sysex7BytesEndByte as WriteProperty<B>>::write(buffer, ());
+    <ConsistentStatuses as WriteProperty<B>>::write(buffer, ());
+    <ValidPacketSizes as WriteProperty<B>>::write(buffer, ());
+    <GroupProperty as WriteProperty<B>>::write(
+        buffer,
+        <GroupProperty as ReadProperty<A>>::read(other),
+    );
+}
+// ***********************************************************************
 // trait impls
 
-impl<B: crate::buffer::Buffer> crate::traits::Size<B> for Sysex7<B> {
+impl<B: Buffer> Size<B> for Sysex7<B> {
     fn size(&self) -> usize {
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => {
                 self.0
                     .specialise_u8()
                     .iter()
-                    .position(|b| *b == 0xF7)
+                    .position(|b| *b == END_BYTE)
                     .expect("Message is in an invalid state. No end byte.")
                     + 1
             }
-            crate::buffer::UNIT_ID_U32 => {
+            UNIT_ID_U32 => {
                 self.0
                     .specialise_u32()
                     .as_chunks::<2>()
@@ -270,137 +347,32 @@ impl<B: crate::buffer::Buffer> crate::traits::Size<B> for Sysex7<B> {
     }
 }
 
-impl<
-        A: crate::buffer::Bytes,
-        B: crate::buffer::Ump
-            + crate::buffer::BufferMut
-            + crate::buffer::BufferDefault
-            + crate::buffer::BufferResize,
-    > crate::traits::FromBytes<Sysex7<A>> for Sysex7<B>
-{
-    fn from_bytes(other: Sysex7<A>) -> Self {
-        try_from_other(
-            &other,
-            |s: &mut B, sz| {
-                s.resize(sz);
-                Ok(())
-            },
-            |s, p| {
-                s.set_payload(p);
-                Ok(())
-            },
-        )
-        .unwrap()
+impl<B: Buffer> Sysex7<B> {
+    /// The payload bytes of a bytes message.
+    fn payload_bytes(&self) -> &[u8] {
+        let data = <B::Unit as UnitPrivate>::specialise_buffer_u8(self.data());
+        &data[1..data.len() - 1]
+    }
+
+    /// The words of a UMP message, up to the end of its last packet.
+    fn message_words(&self) -> &[u32] {
+        <B::Unit as UnitPrivate>::specialise_buffer_u32(self.data())
+    }
+
+    /// The words of a UMP message, up to the end of its last packet.
+    fn message_words_mut(&mut self) -> &mut [u32]
+    where
+        B: BufferMut,
+    {
+        let size = self.size();
+        &mut self.0.specialise_u32_mut()[..size]
     }
 }
 
-impl<
-        A: crate::buffer::Ump,
-        B: crate::buffer::Bytes
-            + crate::buffer::BufferMut
-            + crate::buffer::BufferDefault
-            + crate::buffer::BufferResize,
-    > crate::traits::FromUmp<Sysex7<A>> for Sysex7<B>
-{
-    fn from_ump(other: Sysex7<A>) -> Self {
-        try_from_other(
-            &other,
-            |s: &mut B, sz| {
-                s.resize(sz);
-                Ok(())
-            },
-            |s, p| {
-                s.set_payload(p);
-                Ok(())
-            },
-        )
-        .unwrap()
-    }
-}
-
-impl<
-        A: crate::buffer::Bytes,
-        B: crate::buffer::Ump
-            + crate::buffer::BufferMut
-            + crate::buffer::BufferDefault
-            + crate::buffer::BufferTryResize,
-    > crate::traits::TryFromBytes<Sysex7<A>> for Sysex7<B>
-{
-    fn try_from_bytes(other: Sysex7<A>) -> Result<Self, crate::error::BufferOverflow> {
-        try_from_other(
-            &other,
-            |s: &mut B, sz| s.try_resize(sz),
-            |s, p| s.try_set_payload(p),
-        )
-    }
-}
-
-impl<
-        A: crate::buffer::Ump,
-        B: crate::buffer::Bytes
-            + crate::buffer::BufferMut
-            + crate::buffer::BufferDefault
-            + crate::buffer::BufferTryResize,
-    > crate::traits::TryFromUmp<Sysex7<A>> for Sysex7<B>
-{
-    fn try_from_ump(other: Sysex7<A>) -> Result<Self, crate::error::BufferOverflow> {
-        try_from_other(
-            &other,
-            |s: &mut B, sz| s.try_resize(sz),
-            |s, p| s.try_set_payload(p),
-        )
-    }
-}
-
-fn try_from_other<
-    A: crate::buffer::Buffer,
-    B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferDefault,
-    R: Fn(&mut B, usize) -> Result<(), crate::error::BufferOverflow>,
-    S: Fn(&mut Sysex7<B>, PayloadIterator<A::Unit>) -> Result<(), crate::error::BufferOverflow>,
->(
-    other: &Sysex7<A>,
-    try_resize: R,
-    try_set_payload: S,
-) -> Result<Sysex7<B>, crate::error::BufferOverflow> {
-    let mut buffer = <B as crate::buffer::BufferDefault>::default();
-    try_resize(
-        &mut buffer,
-        <Sysex7<B> as crate::traits::MinSize<B>>::MIN_SIZE,
-    )?;
-
-    convert_generated_properties(&other.0, &mut buffer);
-
-    // convert payload
-    let mut ret = Sysex7::<B>(buffer);
-    try_set_payload(&mut ret, other.payload())?;
-
-    Ok(ret)
-}
-
-fn convert_generated_properties<
-    A: crate::buffer::Buffer,
-    B: crate::buffer::Buffer + crate::buffer::BufferMut,
->(
-    buffer_a: &A,
-    buffer_b: &mut B,
-) {
-    type MessageType =
-        crate::detail::fields::Constant<crate::detail::fields::MessageTypeError, 0, 31, 28, 0x3>;
-    <MessageType as crate::detail::property::WriteProperty<B>>::write(buffer_b, ());
-    <Sysex7BytesBeginByte as crate::detail::property::WriteProperty<B>>::write(buffer_b, ());
-    <Sysex7BytesEndByte as crate::detail::property::WriteProperty<B>>::write(buffer_b, ());
-    <ConsistentStatuses as crate::detail::property::WriteProperty<B>>::write(buffer_b, ());
-    <ValidPacketSizes as crate::detail::property::WriteProperty<B>>::write(buffer_b, ());
-    <GroupProperty as crate::detail::property::WriteProperty<B>>::write(
-        buffer_b,
-        <GroupProperty as crate::detail::property::ReadProperty<A>>::read(buffer_a),
-    );
-}
-
-impl<B: crate::buffer::Buffer> Sysex<B> for Sysex7<B> {
-    type Byte = ux::u7;
+impl<B: Buffer> Sysex<B> for Sysex7<B> {
+    type Byte = u7;
     type PayloadIterator<'a>
-        = PayloadIterator<'a, B::Unit>
+        = PayloadIterator<'a>
     where
         B::Unit: 'a,
         Self: 'a;
@@ -409,78 +381,52 @@ impl<B: crate::buffer::Buffer> Sysex<B> for Sysex7<B> {
     where
         B::Unit: 'a,
     {
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => PayloadIterator {
-                data: &self.0.buffer()[1..self.data().len() - 1],
-                payload_index: 0,
-                packet_index: 0,
-                size_cache: 0,
-            },
-            crate::buffer::UNIT_ID_U32 => {
-                let size_cache = self
-                    .data()
-                    .specialise_u32()
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|packet| PayloadIterator::<B::Unit>::packet_size(packet[0]))
-                    .sum::<usize>();
-                PayloadIterator {
-                    data: self.0.buffer(),
-                    payload_index: 0,
-                    packet_index: 0,
-                    size_cache,
-                }
-            }
+        PayloadIterator(match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => Inner::Bytes(self.payload_bytes().iter()),
+            UNIT_ID_U32 => Inner::Ump(sysex_ump::Payload::new(self.message_words())),
             _ => unreachable!(),
-        }
+        })
     }
 
     fn set_payload<D>(&mut self, data: D)
     where
-        D: core::iter::Iterator<Item = Self::Byte>,
-        B: crate::buffer::BufferMut + crate::buffer::BufferResize,
+        D: Iterator<Item = Self::Byte>,
+        B: BufferMut + BufferResize,
     {
-        <Self as SysexInternal<B>>::resize(self, 0);
-        self.insert_payload(data, 0);
+        self.splice_payload(data, ..);
     }
 
-    fn try_set_payload<D>(
-        &mut self,
-        data: D,
-    ) -> core::result::Result<(), crate::error::BufferOverflow>
+    fn try_set_payload<D>(&mut self, data: D) -> Result<(), BufferOverflow>
     where
-        D: core::iter::Iterator<Item = Self::Byte>,
-        B: crate::buffer::BufferMut + crate::buffer::BufferTryResize,
+        D: Iterator<Item = Self::Byte>,
+        B: BufferMut + BufferTryResize,
     {
-        <Self as SysexInternal<B>>::try_resize(self, 0)?;
-        self.try_insert_payload(data, 0)
+        self.try_splice_payload(data, ..)
     }
 
-    fn set_byte(&mut self, byte: ux::u7, mut index: usize)
+    fn payload_size(&self) -> usize {
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => self.payload_bytes().len(),
+            UNIT_ID_U32 => sysex_ump::payload_len::<Sysex7Layout>(self.message_words()),
+            _ => unreachable!(),
+        }
+    }
+
+    fn set_byte(&mut self, byte: u7, index: usize)
     where
-        B: crate::buffer::BufferMut,
+        B: BufferMut,
     {
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
-                let buffer = self.0.specialise_u8_mut();
-                buffer[index + 1].set_septet(0, byte);
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => {
+                let payload_size = self.payload_size();
+                assert!(
+                    index < payload_size,
+                    "Payload index {index} out of bounds of {payload_size} bytes"
+                );
+                self.write_byte(index, byte);
             }
-            crate::buffer::UNIT_ID_U32 => {
-                // can't assume a compact payload here:
-                // linear complexity
-                let buffer = self.0.specialise_u32_mut();
-                let mut packet_index = 0;
-                loop {
-                    let sz = (u8::from(buffer[packet_index * 2].nibble(3))) as usize;
-                    if index < sz {
-                        buffer[packet_index * 2 + (index + 2) / 4]
-                            .set_septet((index + 2) % 4, byte);
-                        break;
-                    }
-                    index -= sz;
-                    packet_index += 1;
-                }
+            UNIT_ID_U32 => {
+                sysex_ump::set_byte::<Sysex7Layout>(self.message_words_mut(), index, byte);
             }
             _ => unreachable!(),
         }
@@ -488,331 +434,124 @@ impl<B: crate::buffer::Buffer> Sysex<B> for Sysex7<B> {
 
     fn splice_payload<D, R>(&mut self, data: D, range: R)
     where
-        D: core::iter::Iterator<Item = Self::Byte>,
-        B: crate::buffer::BufferMut + crate::buffer::BufferResize,
+        D: Iterator<Item = Self::Byte>,
+        B: BufferMut + BufferResize,
         R: core::ops::RangeBounds<usize>,
     {
-        message_helpers::splice_sysex_data(self, data, range)
+        sysex_splice::splice(self, data, range)
     }
 
-    fn try_splice_payload<D, R>(
-        &mut self,
-        data: D,
-        range: R,
-    ) -> core::result::Result<(), crate::error::BufferOverflow>
+    fn try_splice_payload<D, R>(&mut self, data: D, range: R) -> Result<(), BufferOverflow>
     where
-        D: core::iter::Iterator<Item = Self::Byte>,
-        B: crate::buffer::BufferMut + crate::buffer::BufferTryResize,
+        D: Iterator<Item = Self::Byte>,
+        B: BufferMut + BufferTryResize,
         R: core::ops::RangeBounds<usize>,
     {
-        message_helpers::try_splice_sysex_data(self, data, range)
-    }
-
-    fn payload_size(&self) -> usize {
-        self.payload().len()
+        sysex_splice::try_splice(self, data, range)
     }
 }
 
-impl<B: crate::buffer::Buffer> SysexInternal<B> for Sysex7<B> {
-    fn resize(&mut self, payload_size: usize)
-    where
-        B: crate::buffer::BufferMut + crate::buffer::BufferResize,
-    {
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
-                let buffer_sz = payload_size + 2;
-                let old_payload_size = self.payload_size();
-                self.0.resize(buffer_sz);
-                if payload_size > old_payload_size {
-                    // erase old end bit
-                    self.0.specialise_u8_mut()[old_payload_size + 1] = 0;
-                }
-                self.0.specialise_u8_mut()[buffer_sz - 1] = END_BYTE;
-            }
-            crate::buffer::UNIT_ID_U32 => try_resize_ump(self, payload_size, |s, sz| {
-                s.0.resize(sz);
-                Ok(())
-            })
-            .unwrap(),
-            _ => unreachable!(),
-        }
-    }
-
-    fn try_resize(
-        &mut self,
-        payload_size: usize,
-    ) -> core::result::Result<(), crate::traits::SysexTryResizeError>
-    where
-        B: crate::buffer::BufferMut + crate::buffer::BufferTryResize,
-    {
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
-                let old_payload_size = self.payload_size();
-                let mut buffer_sz = payload_size + 2;
-                let result = self.0.try_resize(buffer_sz).map_err(|_| {
-                    buffer_sz = self.0.buffer().len();
-                    crate::traits::SysexTryResizeError(buffer_sz.saturating_sub(2))
-                });
-                if buffer_sz > old_payload_size {
-                    // erase old end bit
-                    self.0.specialise_u8_mut()[old_payload_size + 1] = 0;
-                }
-                self.0.specialise_u8_mut()[buffer_sz - 1] = END_BYTE;
-                result
-            }
-            crate::buffer::UNIT_ID_U32 => {
-                try_resize_ump(self, payload_size, |s, sz| s.0.try_resize(sz))
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    fn write_datum(&mut self, datum: Self::Byte, payload_index: usize)
-    where
-        B: crate::buffer::BufferMut,
-    {
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
-                self.0.specialise_u8_mut()[payload_index + 1] = datum.into();
-            }
-            crate::buffer::UNIT_ID_U32 => {
-                // data is written into the buffer contiguously
-                // meaning only the last packet may have a size < 6
-                let buffer_index = 2 * (payload_index / 6);
-                let byte_index = payload_index % 6;
-                self.0.specialise_u32_mut()[buffer_index + (byte_index + 2) / 4]
-                    .set_septet((byte_index + 2) % 4, datum);
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    fn move_payload_tail(&mut self, tail: usize, to: usize)
-    where
-        B: crate::buffer::BufferMut,
-    {
-        debug_assert!(is_compact(self));
-        match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
-                let payload_size = self.payload_size();
-                let buffer = self.0.specialise_u8_mut();
-                match to.cmp(&tail) {
-                    core::cmp::Ordering::Greater => {
-                        let d = payload_size.saturating_sub(to);
-                        buffer.copy_within(1 + tail..1 + tail + d, to + 1);
-                    }
-                    core::cmp::Ordering::Less => {
-                        buffer.copy_within(1 + tail..1 + payload_size, to + 1);
-                    }
-                    _ => {}
-                }
-            }
-            crate::buffer::UNIT_ID_U32 => {
-                let payload_size = self.payload_size();
-                let buffer = self.0.specialise_u32_mut();
-                let index = |payload_index| {
-                    let byte_index = payload_index + 2 * (1 + payload_index / 6);
-                    (byte_index / 4, byte_index % 4)
-                };
-                match to.cmp(&tail) {
-                    core::cmp::Ordering::Greater => {
-                        let d = to - tail;
-                        for (src, dst) in (tail..(payload_size - d))
-                            .rev()
-                            .map(|i| (index(i), index(i + d)))
-                        {
-                            let v = buffer[src.0].octet(src.1);
-                            buffer[dst.0].set_octet(dst.1, v);
-                        }
-                    }
-                    core::cmp::Ordering::Less => {
-                        let d = tail - to;
-                        for (src, dst) in (tail..payload_size).map(|i| (index(i), index(i - d))) {
-                            let v = buffer[src.0].octet(src.1);
-                            buffer[dst.0].set_octet(dst.1, v);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            _ => unreachable!(),
-        }
-    }
-
+impl<B: Buffer> SysexInternal<B> for Sysex7<B> {
     fn compact(&mut self)
     where
-        B: crate::buffer::BufferMut,
+        B: BufferMut,
     {
-        if !is_compact(self) {
-            compact(self);
+        // NOTE: a bytes message is always compact
+        if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
+            sysex_ump::compact::<Sysex7Layout>(self.message_words_mut());
         }
     }
-}
 
-fn is_compact<B: crate::buffer::Buffer>(sysex: &Sysex7<B>) -> bool {
-    match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
-        crate::buffer::UNIT_ID_U8 => true,
-        crate::buffer::UNIT_ID_U32 => {
-            use crate::detail::BitOps;
-            for chunk in sysex
-                .0
-                .buffer()
-                .specialise_u32()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-            {
-                let status: u8 = chunk[0].nibble(2).into();
-                let is_begin = status == 0x1;
-                let is_continue = status == 0x2;
-                let payload_size_in_packet: u8 = chunk[0].nibble(3).into();
-                if (is_begin || is_continue) && payload_size_in_packet != 6 {
-                    return false;
-                }
+    fn resize(&mut self, payload_size: usize)
+    where
+        B: BufferMut + BufferResize,
+    {
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => {
+                let old_payload_size = self.payload_size();
+                self.0.resize(payload_size + 2);
+                move_end_byte(self.0.specialise_u8_mut(), old_payload_size, payload_size);
             }
-            true
-        }
-        _ => unreachable!(),
-    }
-}
-//
-// move the payload bytes in-place so that they maximally fill the
-// underlying buffer
-fn compact<B: crate::buffer::Buffer + crate::buffer::BufferMut>(sysex: &mut Sysex7<B>) {
-    if <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID == crate::buffer::UNIT_ID_U8 {
-        return;
-    }
-
-    use crate::detail::BitOps;
-
-    let payload_size = sysex.payload_size();
-    let buffer = sysex.0.specialise_u32_mut();
-    let mut src_packet_index: usize = 0;
-    let mut dst_packet_index = 0;
-    let mut dst_payload_index = 0;
-
-    // copy the data in place
-    loop {
-        // loop through the packets
-
-        let status: u8 = buffer[src_packet_index * 2].nibble(2).into();
-
-        if status == 0x0 {
-            break;
-        }
-
-        let size: u8 = buffer[src_packet_index * 2].nibble(3).into();
-
-        for i in 0..size as usize {
-            // loop through the payload within the current packet
-            let v = buffer[src_packet_index * 2 + (i + 2) / 4].octet((i + 2) % 4);
-            buffer[dst_packet_index * 2 + (dst_payload_index + 2) / 4]
-                .set_octet((dst_payload_index + 2) % 4, v);
-            dst_payload_index += 1;
-            if dst_payload_index == 6 {
-                dst_packet_index += 1;
-                dst_payload_index = 0;
+            UNIT_ID_U32 => {
+                self.0
+                    .resize(sysex_ump::words_for_payload::<Sysex7Layout>(payload_size));
+                sysex_ump::fit_payload::<Sysex7Layout>(
+                    self.0.specialise_u32_mut(),
+                    payload_size,
+                    Ok(()),
+                )
+                .expect("The buffer was resized to fit");
             }
-        }
-
-        src_packet_index += 1;
-
-        if status == 0x3 {
-            break;
+            _ => unreachable!(),
         }
     }
 
-    // reset the statuses of the packets
-    try_resize_ump(sysex, payload_size, |_, _| Ok(())).expect("Resizing down should never fail");
+    fn try_resize(&mut self, payload_size: usize) -> Result<(), SysexTryResizeError>
+    where
+        B: BufferMut + BufferTryResize,
+    {
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => {
+                let old_payload_size = self.payload_size();
+                let result = self
+                    .0
+                    .try_resize(payload_size + 2)
+                    .map_err(|_| SysexTryResizeError(self.0.buffer().len().saturating_sub(2)));
+                let new_payload_size = match result {
+                    Ok(()) => payload_size,
+                    Err(SysexTryResizeError(capacity)) => capacity,
+                };
+                move_end_byte(
+                    self.0.specialise_u8_mut(),
+                    old_payload_size,
+                    new_payload_size,
+                );
+                result
+            }
+            UNIT_ID_U32 => {
+                let resized = self
+                    .0
+                    .try_resize(sysex_ump::words_for_payload::<Sysex7Layout>(payload_size));
+                sysex_ump::fit_payload::<Sysex7Layout>(
+                    self.0.specialise_u32_mut(),
+                    payload_size,
+                    resized,
+                )
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn byte(&self, index: usize) -> u7 {
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => u7::new(self.0.specialise_u8()[index + 1]),
+            UNIT_ID_U32 => sysex_ump::compact_byte::<Sysex7Layout>(self.message_words(), index),
+            _ => unreachable!(),
+        }
+    }
+
+    fn write_byte(&mut self, index: usize, byte: u7)
+    where
+        B: BufferMut,
+    {
+        match <B::Unit as UnitPrivate>::UNIT_ID {
+            UNIT_ID_U8 => self.0.specialise_u8_mut()[index + 1] = byte.into(),
+            UNIT_ID_U32 => {
+                sysex_ump::write_compact_byte::<Sysex7Layout>(self.message_words_mut(), index, byte)
+            }
+            _ => unreachable!(),
+        }
+    }
 }
 
-fn try_resize_ump<
-    B: crate::buffer::Buffer + crate::buffer::BufferMut,
-    ResizeBuffer: Fn(&mut Sysex7<B>, usize) -> Result<(), crate::error::BufferOverflow>,
->(
-    sysex: &mut Sysex7<B>,
-    mut payload_size: usize,
-    try_resize_buffer: ResizeBuffer,
-) -> Result<(), crate::traits::SysexTryResizeError> {
-    use ux::u4;
-
-    let mut buffer_size = buffer_size_from_payload_size_ump(payload_size);
-    let resize_result = try_resize_buffer(sysex, buffer_size);
-    if resize_result.is_err() {
-        buffer_size = sysex.0.buffer().len();
-        payload_size = (buffer_size / 2) * 6;
+/// Move the end byte of a bytes message from after `old_payload_size` payload bytes to after
+/// `payload_size`.
+fn move_end_byte(bytes: &mut [u8], old_payload_size: usize, payload_size: usize) {
+    // NOTE: shrinking the buffer might already have removed the old end byte
+    if let Some(old_end) = bytes.get_mut(old_payload_size + 1) {
+        *old_end = 0;
     }
-
-    let mut iter = sysex
-        .0
-        .specialise_u32_mut()
-        .as_chunks_mut::<2>()
-        .0
-        .iter_mut()
-        .take(buffer_size / 2)
-        .peekable();
-    let mut group = None;
-
-    const MESSAGE_TYPE: u4 = u4::new(UMP_MESSAGE_TYPE);
-    const STATUS_COMPLETE: u4 = u4::new(0x0);
-    const STATUS_START: u4 = u4::new(0x1);
-    const STATUS_CONTINUE: u4 = u4::new(0x2);
-    const STATUS_END: u4 = u4::new(0x3);
-
-    // first packet
-    if let Some(first_packet) = iter.next() {
-        first_packet[0].set_nibble(0, MESSAGE_TYPE);
-        group = Some(first_packet[0].nibble(1));
-        if iter.peek().is_some() {
-            // start packet
-            first_packet[0].set_nibble(2, STATUS_START);
-            first_packet[0].set_nibble(3, u4::new(6));
-        } else {
-            // complete packet
-            first_packet[0].set_nibble(2, STATUS_COMPLETE);
-            first_packet[0].set_nibble(3, u4::new(payload_size as u8));
-        }
-    }
-
-    while let Some(chunk) = iter.next() {
-        chunk[0].set_nibble(0, MESSAGE_TYPE);
-        chunk[0].set_nibble(1, group.unwrap());
-        if iter.peek().is_some() {
-            // middle packet
-            chunk[0].set_nibble(2, STATUS_CONTINUE);
-            chunk[0].set_nibble(3, u4::new(6));
-        } else {
-            // last packet
-            chunk[0].set_nibble(2, STATUS_END);
-            match payload_size % 6 {
-                0 => {
-                    chunk[0].set_nibble(3, u4::new(6));
-                }
-                r => {
-                    chunk[0].set_nibble(3, u4::new(r as u8));
-                    // zero off the end of the packet
-                    for i in r..6 {
-                        chunk[(i + 2) / 4].set_octet((i + 2) % 4, 0x0);
-                    }
-                }
-            };
-        }
-    }
-
-    resize_result.map_err(|_| crate::traits::SysexTryResizeError(payload_size))
-}
-
-fn buffer_size_from_payload_size_ump(payload_size: usize) -> usize {
-    if payload_size.is_multiple_of(6) {
-        if payload_size == 0 {
-            2
-        } else {
-            payload_size / 3
-        }
-    } else {
-        2 * (payload_size / 6 + 1)
-    }
+    bytes[payload_size + 1] = END_BYTE;
 }
 
 // ***********************************************************************
@@ -820,205 +559,65 @@ fn buffer_size_from_payload_size_ump(payload_size: usize) -> usize {
 
 /// An iterator over the payload bytes of a [Sysex7] message.
 ///
-/// # When U = [u8]
+/// # In a [Bytes] message
 ///
-/// Payload bytes are contiguous in the message buffer.
+/// Payload bytes are contiguous in the message buffer, so
+/// [nth](PayloadIterator::nth) has complexity O(1).
 ///
-/// Custom implementation of
-/// [nth](PayloadIterator::nth)
-/// has complexity O(1).
+/// # In a [Ump] message
 ///
-/// # When U = [u32]
-///
-/// Payload bytes are distributed non-contiguously across the message packets.
-///
-/// For this reason the custom implementation of
-/// [nth](PayloadIterator::nth)
-/// has complexity O(n), where n is the size of the message buffer.
+/// Payload bytes are spread across the message's packets, so
+/// [nth](PayloadIterator::nth) has complexity O(n), where n is the number of packets it skips.
 #[derive(Debug, Clone)]
-pub struct PayloadIterator<'a, U: crate::buffer::Unit> {
-    data: &'a [U],
-    payload_index: usize,
-    // unused in bytes mode
-    packet_index: usize,
-    // unused in bytes mode
-    size_cache: usize,
+pub struct PayloadIterator<'a>(Inner<'a>);
+
+#[derive(Debug, Clone)]
+enum Inner<'a> {
+    Bytes(core::slice::Iter<'a, u8>),
+    Ump(sysex_ump::Payload<'a, Sysex7Layout>),
 }
 
-impl<U: crate::buffer::Unit> core::iter::Iterator for PayloadIterator<'_, U> {
-    type Item = ux::u7;
+impl Iterator for PayloadIterator<'_> {
+    type Item = u7;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match U::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
-                let data = <U as crate::buffer::UnitPrivate>::specialise_buffer_u8(self.data);
-                if self.payload_index >= data.len() {
-                    None
-                } else {
-                    let ret = Some(u7::new(data[self.payload_index]));
-                    self.payload_index += 1;
-                    ret
-                }
-            }
-            crate::buffer::UNIT_ID_U32 => {
-                if self.finished_ump() {
-                    return None;
-                }
-
-                self.skip_empty_packets_ump();
-
-                let ret = Some(self.value_ump());
-                self.advance_ump();
-
-                ret
-            }
-            _ => unreachable!(),
+        match &mut self.0 {
+            Inner::Bytes(bytes) => bytes.next().copied().map(u7::new),
+            Inner::Ump(payload) => payload.next(),
         }
     }
 
-    /// # Complexity
-    ///
-    /// O(1) when U: [crate::buffer::Bytes].
-    ///
-    /// O(n) when U: [crate::buffer::Ump], where n is the size of the buffer.
-    fn nth(&mut self, mut n: usize) -> Option<Self::Item> {
-        match U::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => {
-                self.payload_index += n;
-                self.next()
-            }
-            crate::buffer::UNIT_ID_U32 => {
-                let mut do_nth = || {
-                    let mut packets = self.data_ump()[self.packet_index * 2..]
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .enumerate();
-
-                    {
-                        // first we check to see whether the requested byte lies
-                        // within the first packet where we are potentially already offset
-                        let remaining =
-                            Self::packet_size(packets.next()?.1[0]) - self.payload_index;
-                        if n < remaining {
-                            self.payload_index += n;
-                            self.size_cache -= n;
-                            return self.next();
-                        } else {
-                            n -= remaining;
-                            self.size_cache -= remaining;
-                        }
-                    }
-
-                    // we then cycle through all the packets until we travelled as far as the
-                    // requested location
-                    loop {
-                        let (packet_index, packet) = packets.next()?;
-                        let size = Self::packet_size(packet[0]);
-                        if n < size {
-                            // we found the requested packet
-                            self.packet_index += packet_index;
-                            self.payload_index = n;
-                            self.size_cache -= n;
-                            break;
-                        }
-                        n -= size;
-                        self.size_cache -= size;
-                    }
-
-                    self.next()
-                };
-
-                let ret = do_nth();
-                if ret.is_none() {
-                    // if we failed it means we ran out of data
-                    // so we set the iterator into finished state
-                    self.packet_index = self.data.len() / 2;
-                    self.size_cache = 0;
-                }
-                ret
-            }
-            _ => unreachable!(),
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        match &mut self.0 {
+            Inner::Bytes(bytes) => bytes.nth(n).copied().map(u7::new),
+            Inner::Ump(payload) => payload.nth(n),
         }
-    }
-
-    fn count(self) -> usize
-    where
-        Self: Sized,
-    {
-        self.len()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.size_cache, Some(self.size_cache))
+        (self.len(), Some(self.len()))
+    }
+
+    fn count(self) -> usize {
+        self.len()
     }
 }
 
-impl<'a, U: crate::buffer::Unit> PayloadIterator<'a, U> {
-    fn data_ump(&self) -> &'a [u32] {
-        <U as crate::buffer::UnitPrivate>::specialise_buffer_u32(self.data)
-    }
-
-    fn value_ump(&self) -> ux::u7 {
-        let buffer_index = self.packet_index * 2 + (self.payload_index + 2) / 4;
-        let octet_index = (self.payload_index + 2) % 4;
-        self.data_ump()[buffer_index].septet(octet_index)
-    }
-
-    fn finished_ump(&self) -> bool {
-        self.size_cache == 0
-    }
-
-    fn skip_empty_packets_ump(&mut self) {
-        while !self.finished_ump() && self.current_packet_size_ump() == 0 {
-            self.payload_index = 0;
-            self.packet_index += 1;
-        }
-    }
-
-    fn advance_ump(&mut self) {
-        self.payload_index += 1;
-        if !self.finished_ump() {
-            self.size_cache -= 1;
-        }
-
-        if self.payload_index == self.current_packet_size_ump() {
-            // end of packet
-            self.packet_index += 1;
-            self.payload_index = 0;
-        }
-
-        self.skip_empty_packets_ump();
-    }
-
-    fn current_packet_size_ump(&self) -> usize {
-        Self::packet_size(self.data_ump()[self.packet_index * 2])
-    }
-
-    fn packet_size(header: u32) -> usize {
-        u8::from(header.nibble(3)) as usize
-    }
-}
-
-impl<U: crate::buffer::Unit> core::iter::FusedIterator for PayloadIterator<'_, U> {}
-
-impl<U: crate::buffer::Unit> core::iter::ExactSizeIterator for PayloadIterator<'_, U> {
+impl ExactSizeIterator for PayloadIterator<'_> {
     fn len(&self) -> usize {
-        match U::UNIT_ID {
-            crate::buffer::UNIT_ID_U8 => self.data[self.payload_index..].len(),
-            crate::buffer::UNIT_ID_U32 => self.size_cache,
-            _ => unreachable!(),
+        match &self.0 {
+            Inner::Bytes(bytes) => bytes.len(),
+            Inner::Ump(payload) => payload.len(),
         }
     }
 }
+
+impl core::iter::FusedIterator for PayloadIterator<'_> {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        traits::{FromBytes, FromUmp, Grouped, RebufferInto, Sysex},
-        ux::*,
-    };
+    use crate::traits::{FromBytes, FromUmp, Grouped, RebufferInto};
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -1846,22 +1445,25 @@ mod tests {
 
     #[test]
     fn empty_message_is_compact() {
-        assert!(is_compact(&Sysex7(std::vec![0x3000_0000_u32, 0x0000_0000])));
+        assert!(sysex_ump::is_compact::<Sysex7Layout>(&[
+            0x3000_0000_u32,
+            0x0000_0000
+        ]));
     }
 
     #[test]
     fn message_with_two_empty_packets_is_not_compact() {
-        assert!(!is_compact(&Sysex7(std::vec![
+        assert!(!sysex_ump::is_compact::<Sysex7Layout>(&[
             0x3010_0000_u32,
             0x0000_0000,
             0x3030_0000,
             0x0000_0000,
-        ])));
+        ]));
     }
 
     #[test]
     fn message_with_non_contiguous_payload_is_not_compact() {
-        assert!(!is_compact(&Sysex7(std::vec![
+        assert!(!sysex_ump::is_compact::<Sysex7Layout>(&[
             0x3010_0000_u32,
             0x0000_0000,
             0x3021_0000,
@@ -1885,12 +1487,12 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
             0x0000_0000,
-        ])));
+        ]));
     }
 
     #[test]
     fn message_with_empty_packets_is_not_compact() {
-        assert!(!is_compact(&Sysex7(std::vec![
+        assert!(!sysex_ump::is_compact::<Sysex7Layout>(&[
             0x3010_0000_u32,
             0x0000_0000,
             0x3021_0000,
@@ -1918,12 +1520,12 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
             0x0000_0000,
-        ])))
+        ]))
     }
 
     #[test]
     fn large_message_with_contiguous_payload_is_compact() {
-        assert!(is_compact(&Sysex7(std::vec![
+        assert!(sysex_ump::is_compact::<Sysex7Layout>(&[
             0x3016_0001_u32,
             0x0203_0405,
             0x3026_0607,
@@ -1942,20 +1544,20 @@ mod tests {
             0x2C2D_2E2F,
             0x3032_3031,
             0x0000_0000,
-        ])));
+        ]));
     }
 
     #[test]
     fn compact_a_complete_message_is_no_op() {
         let mut message = Sysex7([0x3005_0102_u32, 0x0304_0500]);
-        compact(&mut message);
+        message.compact();
         assert_eq!(message.data(), &[0x3005_0102_u32, 0x0304_0500,])
     }
 
     #[test]
     fn message_of_two_empty_packets_compacts_down_to_one_empty_packet() {
         let mut message = Sysex7([0x3010_0000_u32, 0x0000_0000, 0x3030_0000, 0x0000_0000]);
-        compact(&mut message);
+        message.compact();
         assert_eq!(message.data(), &[0x3000_0000, 0x0000_0000]);
     }
 
@@ -1999,7 +1601,7 @@ mod tests {
             0x3034_2E2F,
             0x3031_0000,
         ]);
-        compact(&mut message);
+        message.compact();
         assert_eq!(
             message.data(),
             &[
@@ -2023,107 +1625,6 @@ mod tests {
                 0x0000_0000,
             ]
         );
-    }
-
-    fn move_payload_tail_no_op<U: crate::buffer::Unit>() {
-        let mut message = Sysex7::<std::vec::Vec<U>>::new();
-        message.set_payload((0u8..30u8).map(u7::new));
-        message.move_payload_tail(0, 0);
-        assert_eq!(
-            message.payload().collect::<std::vec::Vec<u7>>(),
-            (0u8..30u8).map(u7::new).collect::<std::vec::Vec<u7>>()
-        );
-    }
-
-    #[test]
-    fn move_payload_tail_ump_no_op() {
-        move_payload_tail_no_op::<u32>();
-    }
-
-    #[test]
-    fn move_payload_tail_bytes_no_op() {
-        move_payload_tail_no_op::<u8>();
-    }
-
-    fn move_payload_tail_one_place<U: crate::buffer::Unit>() {
-        let mut message = Sysex7::<std::vec::Vec<U>>::new();
-        message.set_payload((0u8..30u8).map(u7::new));
-        message.move_payload_tail(0, 1);
-        assert_eq!(
-            message.payload().collect::<std::vec::Vec<u7>>(),
-            [
-                0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
-                22, 23, 24, 25, 26, 27, 28,
-            ]
-            .iter()
-            .cloned()
-            .map(ux::u7::new)
-            .collect::<std::vec::Vec<u7>>()
-        );
-    }
-
-    #[test]
-    fn move_payload_tail_ump_one_place() {
-        move_payload_tail_one_place::<u32>();
-    }
-
-    #[test]
-    fn move_payload_tail_bytes_one_place() {
-        move_payload_tail_one_place::<u8>();
-    }
-
-    fn move_payload_tail_ten_places<U: crate::buffer::Unit>() {
-        let mut message = Sysex7::<std::vec::Vec<U>>::new();
-        message.set_payload((0u8..30u8).map(u7::new));
-        message.move_payload_tail(0, 10);
-        assert_eq!(
-            message.payload().collect::<std::vec::Vec<u7>>(),
-            [
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-                16, 17, 18, 19,
-            ]
-            .iter()
-            .cloned()
-            .map(ux::u7::new)
-            .collect::<std::vec::Vec<u7>>()
-        );
-    }
-
-    #[test]
-    fn move_payload_tail_ump_ten_places() {
-        move_payload_tail_ten_places::<u32>();
-    }
-
-    #[test]
-    fn move_payload_tail_bytes_ten_places() {
-        move_payload_tail_ten_places::<u8>();
-    }
-
-    fn move_payload_tail_ten_places_back<U: crate::buffer::Unit>() {
-        let mut message = Sysex7::<std::vec::Vec<U>>::new();
-        message.set_payload((0u8..30u8).map(u7::new));
-        message.move_payload_tail(10, 0);
-        assert_eq!(
-            message.payload().collect::<std::vec::Vec<u7>>(),
-            [
-                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 20,
-                21, 22, 23, 24, 25, 26, 27, 28, 29,
-            ]
-            .iter()
-            .cloned()
-            .map(ux::u7::new)
-            .collect::<std::vec::Vec<u7>>()
-        );
-    }
-
-    #[test]
-    fn move_payload_tail_ump_ten_places_back() {
-        move_payload_tail_ten_places_back::<u32>();
-    }
-
-    #[test]
-    fn move_payload_tail_bytes_ten_places_back() {
-        move_payload_tail_ten_places_back::<u8>();
     }
 
     fn insert_rubbish_payload_front<U: crate::buffer::Unit>() {
@@ -2351,6 +1852,9 @@ mod tests {
             message.try_insert_payload((0u8..20).map(u7::new), 15),
             Err(crate::error::BufferOverflow),
         );
+        // NOTE: on overflow the payload is left empty
+        assert_eq!(message.payload_size(), 0);
+        assert_eq!(message.data().len(), 2);
     }
 
     #[test]
@@ -2534,5 +2038,160 @@ mod tests {
     #[test]
     fn splice_rubbish_payload_end_bytes() {
         splice_rubbish_payload_end::<u8>();
+    }
+
+    #[test]
+    fn message_with_short_second_packet_is_not_compact() {
+        assert!(!sysex_ump::is_compact::<Sysex7Layout>(&[
+            0x3016_0001_u32,
+            0x0203_0405,
+            0x3022_0607,
+            0x0000_0000,
+            0x3026_0809,
+            0x0A0B_0C0D,
+            0x3031_0E00,
+            0x0000_0000,
+        ]));
+    }
+
+    #[test]
+    fn try_from_bytes_with_non_7_bit_payload_byte() {
+        assert!(Sysex7::try_from(&[0xF0_u8, 0x80, 0xF7][..]).is_err());
+    }
+
+    #[test]
+    fn shrinking_payload_zeroes_unused_bytes_of_complete_packet() {
+        let mut message = Sysex7::<std::vec::Vec<u32>>::new();
+        message.set_payload((0..6).map(u7::new));
+        message.set_payload((0..2).map(u7::new));
+        assert_eq!(message.data(), &[0x3002_0001, 0x0000_0000]);
+    }
+
+    #[test]
+    fn set_payload_in_dirty_buffer_clears_high_bits() {
+        let mut buffer = [0xFFFF_FFFF_u32; 4];
+        let mut message = Sysex7::try_new_with_buffer(&mut buffer[..]).unwrap();
+        message.try_set_payload((0..8).map(u7::new)).unwrap();
+        assert_eq!(
+            message.data(),
+            &[0x3016_0001, 0x0203_0405, 0x3032_0607, 0x0000_0000]
+        );
+    }
+
+    #[test]
+    fn append_payload_to_message_with_short_continue_packet() {
+        let buffer = [
+            0x3016_0001_u32,
+            0x0203_0405,
+            0x3022_0607,
+            0x0000_0000,
+            0x3026_0809,
+            0x0A0B_0C0D,
+            0x3031_0E00,
+            0x0000_0000,
+        ];
+        let mut message: Sysex7<std::vec::Vec<u32>> =
+            Sysex7::try_from(&buffer[..]).unwrap().rebuffer_into();
+        message.insert_payload((15..17).map(u7::new), 15);
+        assert_eq!(
+            message.payload().collect::<std::vec::Vec<u7>>(),
+            (0..17).map(u7::new).collect::<std::vec::Vec<u7>>(),
+        );
+    }
+
+    const UMP_30_BYTE_PAYLOAD: [u32; 10] = [
+        0x3416_0001,
+        0x0203_0405,
+        0x3426_0607,
+        0x0809_0A0B,
+        0x3426_0C0D,
+        0x0E0F_1011,
+        0x3426_1213,
+        0x1415_1617,
+        0x3436_1819,
+        0x1A1B_1C1D,
+    ];
+
+    #[test]
+    fn group_ump() {
+        let message = Sysex7::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        assert_eq!(message.group(), u4::new(0x4));
+    }
+
+    #[test]
+    fn payload_ump_nth_to_start_of_next_packet() {
+        let message = Sysex7::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.nth(6), Some(u7::new(0x6)));
+        assert_eq!(payload.len(), 23);
+    }
+
+    #[test]
+    fn payload_ump_nth_from_offset_to_start_of_next_packet() {
+        let message = Sysex7::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.next(), Some(u7::new(0x0)));
+        assert_eq!(payload.nth(5), Some(u7::new(0x6)));
+        assert_eq!(payload.len(), 23);
+    }
+
+    #[test]
+    fn payload_ump_over_exhaustive_nth_then_nth() {
+        let message = Sysex7::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.nth(30), None);
+        assert_eq!(payload.nth(1), None);
+        assert_eq!(payload.len(), 0);
+    }
+
+    #[test]
+    fn payload_ump_size_hint() {
+        let message = Sysex7::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.size_hint(), (30, Some(30)));
+        payload.nth(4);
+        assert_eq!(payload.size_hint(), (25, Some(25)));
+    }
+
+    #[test]
+    fn payload_ump_count() {
+        let message = Sysex7::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        payload.nth(4);
+        assert_eq!(payload.count(), 25);
+    }
+
+    #[test]
+    fn payload_bytes_size_hint_and_count() {
+        let buffer = [0xF0_u8, 0x0, 0x1, 0x2, 0xF7];
+        let message = Sysex7::try_from(&buffer[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.size_hint(), (3, Some(3)));
+        payload.next();
+        assert_eq!(payload.size_hint(), (2, Some(2)));
+        assert_eq!(payload.count(), 2);
+    }
+
+    #[test]
+    fn debug_ump() {
+        let message = Sysex7::try_from(&[0x3402_0001_u32, 0x0000_0000][..]).unwrap();
+        assert_eq!(
+            std::format!("{message:?}"),
+            "Sysex7([0x34020001, 0x00000000])"
+        );
+    }
+
+    #[test]
+    fn debug_bytes() {
+        let message = Sysex7::try_from(&[0xF0_u8, 0x01, 0xF7][..]).unwrap();
+        assert_eq!(std::format!("{message:?}"), "Sysex7([0xF0, 0x01, 0xF7])");
+    }
+
+    #[test]
+    fn payload_ump_nth_across_packets_to_start_of_packet() {
+        let message = Sysex7::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.nth(12), Some(u7::new(0x0C)));
+        assert_eq!(payload.len(), 17);
     }
 }

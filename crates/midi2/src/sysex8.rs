@@ -1,8 +1,17 @@
+#![doc = include_str!("sysex8/README.md")]
+
 use crate::{
-    buffer::SpecialiseU32,
-    detail::{helpers as message_helpers, BitOps},
-    traits::{Data, Sysex, SysexInternal},
-    ux,
+    buffer::{BufferMut, BufferResize, BufferTryResize, Ump},
+    detail::{
+        helpers as message_helpers,
+        property::{Property, ReadProperty, WriteProperty},
+        sysex_splice,
+        sysex_ump::{self, Sysex8Layout},
+        BitOps,
+    },
+    error::{BufferOverflow, InvalidData},
+    traits::{Data, Size, Sysex, SysexInternal, SysexTryResizeError},
+    ux::u4,
 };
 
 mod generated;
@@ -16,17 +25,18 @@ pub(crate) const UMP_MESSAGE_TYPE: u8 = 0x5;
 const ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES: &str = "Invalid number of payload bytes in packet";
 const ERR_INCONSISTENT_STREAM_ID: &str = "Inconsistent stream id fields across packets";
 
+// ***********************************************************************
+// properties
+
 struct ConsistentStatuses;
 
-impl<B: crate::buffer::Ump> crate::detail::property::Property<B> for ConsistentStatuses {
+impl<B: Ump> Property<B> for ConsistentStatuses {
     type Type = ();
 }
 
-impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B>
-    for ConsistentStatuses
-{
+impl<'a, B: Ump> ReadProperty<'a, B> for ConsistentStatuses {
     fn read(_buffer: &'a B) -> Self::Type {}
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
         message_helpers::validate_sysex_group_statuses(
             buffer.buffer(),
             |p| u8::from(p[0].nibble(2)) == 0x0,
@@ -34,90 +44,73 @@ impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B>
             |p| u8::from(p[0].nibble(2)) == 0x2,
             |p| u8::from(p[0].nibble(2)) == 0x3,
             4,
-            crate::ux::u4::new(UMP_MESSAGE_TYPE),
+            u4::new(UMP_MESSAGE_TYPE),
         )
     }
 }
 
 struct ValidPacketSizes;
 
-impl<B: crate::buffer::Ump> crate::detail::property::Property<B> for ValidPacketSizes {
+impl<B: Ump> Property<B> for ValidPacketSizes {
     type Type = ();
 }
 
-impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B> for ValidPacketSizes {
+impl<'a, B: Ump> ReadProperty<'a, B> for ValidPacketSizes {
     fn read(_buffer: &'a B) -> Self::Type {}
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        if buffer.buffer().as_chunks::<4>().0.iter().any(|p| {
-            let number_bytes = u8::from(p[0].nibble(3));
-            !(1..=14).contains(&number_bytes)
-        }) {
-            Err(crate::error::InvalidData(
-                ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES,
-            ))
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
+        if buffer
+            .buffer()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| !(1..=14).contains(&u8::from(p[0].nibble(3))))
+        {
+            Err(InvalidData(ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES))
         } else {
             Ok(())
         }
     }
 }
 
-impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for ValidPacketSizes
-{
+impl<B: Ump + BufferMut> WriteProperty<B> for ValidPacketSizes {
     fn write(buffer: &mut B, _: Self::Type) {
-        for packet in buffer
-            .buffer_mut()
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-        {
+        for packet in message_packets_mut(buffer) {
             let sz = packet[0].nibble(3);
-            packet[0].set_nibble(3, sz.max(ux::u4::new(1)));
+            packet[0].set_nibble(3, sz.max(u4::new(1)));
         }
     }
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
     }
-    fn default() -> Self::Type {
-        Default::default()
-    }
+    fn default() -> Self::Type {}
 }
 
 struct GroupProperty;
 
-impl<B: crate::buffer::Ump> crate::detail::property::Property<B> for GroupProperty {
-    type Type = ux::u4;
+impl<B: Ump> Property<B> for GroupProperty {
+    type Type = u4;
 }
 
-impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B> for GroupProperty {
+impl<'a, B: Ump> ReadProperty<'a, B> for GroupProperty {
     fn read(buffer: &'a B) -> Self::Type {
         buffer.buffer()[0].nibble(1)
     }
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
         message_helpers::sysex_group_consistent_groups(
             buffer.buffer(),
             4,
-            crate::ux::u4::new(UMP_MESSAGE_TYPE),
+            u4::new(UMP_MESSAGE_TYPE),
         )
     }
 }
 
-impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for GroupProperty
-{
+impl<B: Ump + BufferMut> WriteProperty<B> for GroupProperty {
     fn write(buffer: &mut B, group: Self::Type) {
-        for packet in buffer
-            .buffer_mut()
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-        {
+        for packet in message_packets_mut(buffer) {
             packet[0].set_nibble(1, group);
         }
     }
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
     }
     fn default() -> Self::Type {
@@ -127,50 +120,38 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::
 
 struct StreamIdProperty;
 
-impl<B: crate::buffer::Ump> crate::detail::property::Property<B> for StreamIdProperty {
+impl<B: Ump> Property<B> for StreamIdProperty {
     type Type = u8;
 }
 
-impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B> for StreamIdProperty {
+impl<'a, B: Ump> ReadProperty<'a, B> for StreamIdProperty {
     fn read(buffer: &'a B) -> Self::Type {
         stream_id_from_packet(buffer.buffer())
     }
-    fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        let sid = stream_id_from_packet;
+    fn validate(buffer: &B) -> Result<(), InvalidData> {
         let buffer = buffer.buffer();
+        let stream_id = stream_id_from_packet(buffer);
         if buffer
             .as_chunks::<4>()
             .0
             .iter()
             .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-            .all(|chunk| sid(chunk) == sid(buffer))
+            .all(|packet| stream_id_from_packet(packet) == stream_id)
         {
             Ok(())
         } else {
-            Err(crate::error::InvalidData(ERR_INCONSISTENT_STREAM_ID))
+            Err(InvalidData(ERR_INCONSISTENT_STREAM_ID))
         }
     }
 }
 
-fn stream_id_from_packet(packet: &[u32]) -> u8 {
-    packet[0].octet(2)
-}
-
-impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::WriteProperty<B>
-    for StreamIdProperty
-{
+impl<B: Ump + BufferMut> WriteProperty<B> for StreamIdProperty {
     fn write(buffer: &mut B, id: Self::Type) {
-        for packet in buffer
-            .buffer_mut()
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-        {
-            packet[0].set_octet(3, id);
+        for packet in message_packets_mut(buffer) {
+            packet[0].set_octet(2, id);
         }
     }
-    fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
+    fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
     }
     fn default() -> Self::Type {
@@ -178,7 +159,24 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::
     }
 }
 
-impl<B: crate::buffer::Ump> crate::traits::Size<B> for Sysex8<B> {
+fn stream_id_from_packet(packet: &[u32]) -> u8 {
+    packet[0].octet(2)
+}
+
+/// The leading packets of `buffer` with the sysex8 message type.
+fn message_packets_mut<B: Ump + BufferMut>(buffer: &mut B) -> impl Iterator<Item = &mut [u32; 4]> {
+    buffer
+        .buffer_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
+}
+
+// ***********************************************************************
+// trait impls
+
+impl<B: Ump> Size<B> for Sysex8<B> {
     fn size(&self) -> usize {
         self.0
             .buffer()
@@ -195,455 +193,154 @@ impl<B: crate::buffer::Ump> crate::traits::Size<B> for Sysex8<B> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PayloadIterator<'a> {
-    data: &'a [u32],
-    packet_index: usize,
-    payload_index: usize,
-    size_cache: usize,
-}
-
-impl core::iter::Iterator for PayloadIterator<'_> {
-    type Item = u8;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.finished() {
-            return None;
-        }
-
-        // skip empty packets
-        while !self.finished() && self.size_of_current_packet() == 0 {
-            self.payload_index = 0;
-            self.packet_index += 1;
-        }
-
-        let ret = Some(self.value());
-        self.advance();
-        ret
-    }
-
-    /// # Complexity
-    ///
-    /// O(n)
-    fn nth(&mut self, mut n: usize) -> Option<Self::Item> {
-        let mut do_nth = || {
-            let mut packets = self.data[self.packet_index * 4..]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .enumerate();
-
-            {
-                // first we check to see whether the requested byte lies
-                // within the first packet where we are potentially already offset
-                let remaining = Self::packet_size(packets.next()?.1[0]) - self.payload_index;
-                if n < remaining {
-                    self.payload_index += n;
-                    self.size_cache -= n;
-                    return self.next();
-                } else {
-                    n -= remaining;
-                    self.size_cache -= remaining;
-                }
-            }
-
-            // we then cycle through all the packets until we travelled as far as the
-            // requested location
-            loop {
-                let (packet_index, packet) = packets.next()?;
-                let size = Self::packet_size(packet[0]);
-                if n < size {
-                    // we found the requested packet
-                    self.packet_index += packet_index;
-                    self.payload_index = n;
-                    self.size_cache -= n;
-                    break;
-                }
-                n -= size;
-                self.size_cache -= size;
-            }
-
-            self.next()
-        };
-
-        let ret = do_nth();
-        if ret.is_none() {
-            // if we failed it means we ran out of data
-            // so we set the iterator into finished state
-            self.packet_index = self.data.len() / 2;
-            self.size_cache = 0;
-        }
-        ret
-    }
-
-    fn count(self) -> usize
+impl<B: Ump> Sysex8<B> {
+    /// The words of the message, up to the end of its last packet.
+    fn message_words_mut(&mut self) -> &mut [u32]
     where
-        Self: Sized,
+        B: BufferMut,
     {
-        self.size_cache
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.size_cache, Some(self.size_cache))
+        let size = self.size();
+        &mut self.0.buffer_mut()[..size]
     }
 }
 
-impl core::iter::ExactSizeIterator for PayloadIterator<'_> {
-    fn len(&self) -> usize {
-        self.size_cache
-    }
-}
-
-impl PayloadIterator<'_> {
-    fn value(&self) -> u8 {
-        let buffer_index = self.packet_index * 4 + (self.payload_index + 3) / 4;
-        let octet_index = (self.payload_index + 3) % 4;
-        self.data[buffer_index].octet(octet_index)
-    }
-    fn packet_size(header: u32) -> usize {
-        u8::from(header.nibble(3)) as usize - 1
-    }
-    fn finished(&self) -> bool {
-        self.size_cache == 0
-    }
-    fn size_of_current_packet(&self) -> usize {
-        Self::packet_size(self.data[self.packet_index * 4])
-    }
-    fn advance(&mut self) {
-        self.payload_index += 1;
-        if !self.finished() {
-            self.size_cache -= 1;
-        }
-        if self.payload_index >= self.size_of_current_packet() {
-            // end of message
-            self.packet_index += 1;
-            self.payload_index = 0;
-        }
-    }
-}
-
-impl<B: crate::buffer::Ump> Sysex<B> for Sysex8<B> {
+impl<B: Ump> Sysex<B> for Sysex8<B> {
     type Byte = u8;
     type PayloadIterator<'a>
         = PayloadIterator<'a>
     where
         B: 'a;
+
     fn payload<'a>(&'a self) -> Self::PayloadIterator<'a>
     where
-        <B as crate::buffer::Buffer>::Unit: 'a,
+        B::Unit: 'a,
     {
-        PayloadIterator {
-            data: self.0.buffer(),
-            packet_index: 0,
-            payload_index: 0,
-            size_cache: self
-                .data()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|packet| PayloadIterator::packet_size(packet[0]))
-                .sum(),
-        }
+        PayloadIterator(sysex_ump::Payload::new(self.data()))
     }
+
     fn set_payload<D>(&mut self, data: D)
     where
-        D: core::iter::Iterator<Item = Self::Byte>,
-        B: crate::buffer::BufferMut + crate::buffer::BufferResize,
+        D: Iterator<Item = Self::Byte>,
+        B: BufferMut + BufferResize,
     {
-        <Self as SysexInternal<B>>::resize(self, 0);
-        self.insert_payload(data, 0);
+        self.splice_payload(data, ..);
     }
-    fn try_set_payload<D>(
-        &mut self,
-        data: D,
-    ) -> core::result::Result<(), crate::error::BufferOverflow>
+
+    fn try_set_payload<D>(&mut self, data: D) -> Result<(), BufferOverflow>
     where
-        D: core::iter::Iterator<Item = Self::Byte>,
-        B: crate::buffer::BufferMut + crate::buffer::BufferTryResize,
+        D: Iterator<Item = Self::Byte>,
+        B: BufferMut + BufferTryResize,
     {
-        <Self as SysexInternal<B>>::try_resize(self, 0)?;
-        self.try_insert_payload(data, 0)
+        self.try_splice_payload(data, ..)
     }
+
     fn payload_size(&self) -> usize {
-        self.payload().len()
+        sysex_ump::payload_len::<Sysex8Layout>(self.data())
     }
-    fn set_byte(&mut self, byte: u8, mut index: usize)
+
+    fn set_byte(&mut self, byte: u8, index: usize)
     where
-        B: crate::buffer::BufferMut,
+        B: BufferMut,
     {
-        // can't assume a compact payload here:
-        // linear complexity
-
-        let buffer = self.0.buffer_mut();
-        let mut packet_index = 0;
-
-        loop {
-            let sz = (u8::from(buffer[packet_index * 4].nibble(3)) - 1) as usize;
-            if index < sz {
-                buffer[packet_index * 4 + (index + 3) / 4].set_octet((index + 3) % 4, byte);
-                break;
-            }
-
-            index -= sz;
-            packet_index += 1;
-        }
+        sysex_ump::set_byte::<Sysex8Layout>(self.message_words_mut(), index, byte);
     }
+
     fn splice_payload<D, R>(&mut self, data: D, range: R)
     where
-        D: core::iter::Iterator<Item = Self::Byte>,
-        B: crate::buffer::BufferMut + crate::buffer::BufferResize,
+        D: Iterator<Item = Self::Byte>,
+        B: BufferMut + BufferResize,
         R: core::ops::RangeBounds<usize>,
     {
-        message_helpers::splice_sysex_data(self, data, range)
+        sysex_splice::splice(self, data, range)
     }
 
-    fn try_splice_payload<D, R>(
-        &mut self,
-        data: D,
-        range: R,
-    ) -> core::result::Result<(), crate::error::BufferOverflow>
+    fn try_splice_payload<D, R>(&mut self, data: D, range: R) -> Result<(), BufferOverflow>
     where
-        D: core::iter::Iterator<Item = Self::Byte>,
-        B: crate::buffer::BufferMut + crate::buffer::BufferTryResize,
+        D: Iterator<Item = Self::Byte>,
+        B: BufferMut + BufferTryResize,
         R: core::ops::RangeBounds<usize>,
     {
-        message_helpers::try_splice_sysex_data(self, data, range)
+        sysex_splice::try_splice(self, data, range)
     }
 }
 
-impl<B: crate::buffer::Ump> SysexInternal<B> for Sysex8<B> {
-    fn resize(&mut self, payload_size: usize)
-    where
-        B: crate::buffer::BufferMut + crate::buffer::BufferResize,
-    {
-        try_resize(self, payload_size, |s, sz| {
-            s.0.resize(sz);
-            Ok(())
-        })
-        .unwrap()
-    }
-
-    fn try_resize(
-        &mut self,
-        payload_size: usize,
-    ) -> core::result::Result<(), crate::traits::SysexTryResizeError>
-    where
-        B: crate::buffer::BufferMut + crate::buffer::BufferTryResize,
-    {
-        try_resize(self, payload_size, |s, sz| s.0.try_resize(sz))
-    }
-
-    fn write_datum(&mut self, datum: Self::Byte, payload_index: usize)
-    where
-        B: crate::buffer::BufferMut,
-    {
-        // data is written into the buffer contiguously
-        // meaning only the last packet may have a size < 6
-        let buffer_index = 4 * (payload_index / 13);
-        let byte_index = payload_index % 13;
-        self.0.specialise_u32_mut()[buffer_index + (byte_index + 3) / 4]
-            .set_octet((byte_index + 3) % 4, datum);
-    }
-
-    fn move_payload_tail(&mut self, tail: usize, to: usize)
-    where
-        B: crate::buffer::BufferMut,
-    {
-        debug_assert!(is_compact(self));
-        let payload_size = self.payload_size();
-        let buffer = self.0.buffer_mut();
-        let index = |payload_index| {
-            let byte_index = payload_index + 3 * (1 + payload_index / 13);
-            (byte_index / 4, byte_index % 4)
-        };
-        match to.cmp(&tail) {
-            core::cmp::Ordering::Greater => {
-                let d = to - tail;
-                for (src, dst) in (tail..(payload_size - d))
-                    .rev()
-                    .map(|i| (index(i), index(i + d)))
-                {
-                    let v = buffer[src.0].octet(src.1);
-                    buffer[dst.0].set_octet(dst.1, v);
-                }
-            }
-            core::cmp::Ordering::Less => {
-                let d = tail - to;
-                for (src, dst) in (tail..payload_size).map(|i| (index(i), index(i - d))) {
-                    let v = buffer[src.0].octet(src.1);
-                    buffer[dst.0].set_octet(dst.1, v);
-                }
-            }
-            _ => {}
-        }
-    }
-
+impl<B: Ump> SysexInternal<B> for Sysex8<B> {
     fn compact(&mut self)
     where
-        B: crate::buffer::BufferMut,
+        B: BufferMut,
     {
-        if !is_compact(self) {
-            compact(self);
-        }
-    }
-}
-
-fn try_resize<
-    B: crate::buffer::Ump + crate::buffer::BufferMut,
-    ResizeBuffer: Fn(&mut Sysex8<B>, usize) -> Result<(), crate::error::BufferOverflow>,
->(
-    sysex: &mut Sysex8<B>,
-    mut payload_size: usize,
-    try_resize_buffer: ResizeBuffer,
-) -> Result<(), crate::traits::SysexTryResizeError> {
-    use ux::u4;
-
-    let mut buffer_size = buffer_size_from_payload_size(payload_size);
-    let resize_result = try_resize_buffer(sysex, buffer_size);
-    if resize_result.is_err() {
-        // resize failed. We make do with what we've got
-        buffer_size = sysex.0.buffer().len();
-        payload_size = (buffer_size / 4) * 13;
+        sysex_ump::compact::<Sysex8Layout>(self.message_words_mut());
     }
 
-    let mut iter = sysex
-        .0
-        .buffer_mut()
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .take(buffer_size / 4)
-        .peekable();
-    let mut group = None;
-
-    const MESSAGE_TYPE: u4 = u4::new(UMP_MESSAGE_TYPE);
-    const STATUS_COMPLETE: u4 = u4::new(0x0);
-    const STATUS_START: u4 = u4::new(0x1);
-    const STATUS_CONTINUE: u4 = u4::new(0x2);
-    const STATUS_END: u4 = u4::new(0x3);
-
-    // first packet
-    if let Some(first_packet) = iter.next() {
-        first_packet[0].set_nibble(0, MESSAGE_TYPE);
-        group = Some(first_packet[0].nibble(1));
-        if iter.peek().is_some() {
-            // start packet
-            first_packet[0].set_nibble(2, STATUS_START);
-            first_packet[0].set_nibble(3, u4::new(14));
-        } else {
-            // complete packet
-            first_packet[0].set_nibble(2, STATUS_COMPLETE);
-            first_packet[0].set_nibble(3, u4::new(payload_size as u8 + 1));
-        }
-    }
-
-    while let Some(chunk) = iter.next() {
-        chunk[0].set_nibble(0, MESSAGE_TYPE);
-        chunk[0].set_nibble(1, group.unwrap());
-        if iter.peek().is_some() {
-            // middle packet
-            chunk[0].set_nibble(2, STATUS_CONTINUE);
-            chunk[0].set_nibble(3, u4::new(14));
-        } else {
-            // last packet
-            chunk[0].set_nibble(2, STATUS_END);
-            match payload_size % 13 {
-                0 => {
-                    chunk[0].set_nibble(3, u4::new(14));
-                }
-                r => {
-                    chunk[0].set_nibble(3, u4::new(r as u8 + 1));
-                    // zero off the end of the packet
-                    for i in r..13 {
-                        chunk[(i + 3) / 4].set_octet((i + 3) % 4, 0x0);
-                    }
-                }
-            };
-        }
-    }
-
-    resize_result.map_err(|_| crate::traits::SysexTryResizeError(payload_size))
-}
-
-fn buffer_size_from_payload_size(payload_size: usize) -> usize {
-    if payload_size.is_multiple_of(13) {
-        if payload_size == 0 {
-            4
-        } else {
-            payload_size * 4 / 13
-        }
-    } else {
-        4 * (payload_size / 13 + 1)
-    }
-}
-
-// will determine whether the payload data in the message is maximally
-// compact in the underlying buffer
-fn is_compact<B: crate::buffer::Buffer<Unit = u32>>(sysex: &Sysex8<B>) -> bool {
-    for chunk in sysex
-        .0
-        .buffer()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
+    fn resize(&mut self, payload_size: usize)
+    where
+        B: BufferMut + BufferResize,
     {
-        let status: u8 = chunk[0].nibble(2).into();
-        let is_begin = status == 0x1;
-        let is_continue = status == 0x2;
-        let payload_size_in_packet: u8 = chunk[0].nibble(3).into();
-        if (is_begin || is_continue) && payload_size_in_packet != 14 {
-            return false;
-        }
-    }
-    true
-}
-
-// move the payload bytes in-place so that they maximally fill the
-// underlying buffer
-fn compact<B: crate::buffer::Buffer<Unit = u32> + crate::buffer::BufferMut>(sysex: &mut Sysex8<B>) {
-    use crate::detail::BitOps;
-
-    let payload_size = sysex.payload_size();
-    let buffer = sysex.0.buffer_mut();
-    let mut src_packet_index: usize = 0;
-    let mut dst_packet_index = 0;
-    let mut dst_payload_index = 0;
-
-    // copy the data in place
-    loop {
-        // loop through the packets
-
-        let status: u8 = buffer[src_packet_index * 4].nibble(2).into();
-
-        if status == 0x0 {
-            break;
-        }
-
-        let size: u8 = buffer[src_packet_index * 4].nibble(3).into();
-
-        for i in 0..(size - 1) as usize {
-            // loop through the payload within the current packet
-            let v = buffer[src_packet_index * 4 + (i + 3) / 4].octet((i + 3) % 4);
-            buffer[dst_packet_index * 4 + (dst_payload_index + 3) / 4]
-                .set_octet((dst_payload_index + 3) % 4, v);
-            dst_payload_index += 1;
-            if dst_payload_index == 13 {
-                dst_packet_index += 1;
-                dst_payload_index = 0;
-            }
-        }
-
-        src_packet_index += 1;
-
-        if status == 0x3 {
-            break;
-        }
+        self.0
+            .resize(sysex_ump::words_for_payload::<Sysex8Layout>(payload_size));
+        sysex_ump::fit_payload::<Sysex8Layout>(self.0.buffer_mut(), payload_size, Ok(()))
+            .expect("The buffer was resized to fit");
     }
 
-    // reset the statuses of the packets
-    try_resize(sysex, payload_size, |_, _| Ok(())).expect("Resizing down should never fail");
+    fn try_resize(&mut self, payload_size: usize) -> Result<(), SysexTryResizeError>
+    where
+        B: BufferMut + BufferTryResize,
+    {
+        let resized = self
+            .0
+            .try_resize(sysex_ump::words_for_payload::<Sysex8Layout>(payload_size));
+        sysex_ump::fit_payload::<Sysex8Layout>(self.0.buffer_mut(), payload_size, resized)
+    }
+
+    fn byte(&self, index: usize) -> u8 {
+        sysex_ump::compact_byte::<Sysex8Layout>(self.data(), index)
+    }
+
+    fn write_byte(&mut self, index: usize, byte: u8)
+    where
+        B: BufferMut,
+    {
+        sysex_ump::write_compact_byte::<Sysex8Layout>(self.message_words_mut(), index, byte);
+    }
 }
+
+// ***********************************************************************
+// payload iterator
+
+/// An iterator over the payload bytes of a [Sysex8] message.
+///
+/// Custom implementation of [nth](PayloadIterator::nth) has complexity O(n), where n is the
+/// number of packets it skips.
+#[derive(Debug, Clone)]
+pub struct PayloadIterator<'a>(sysex_ump::Payload<'a, Sysex8Layout>);
+
+impl Iterator for PayloadIterator<'_> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.0.nth(n)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+
+    fn count(self) -> usize {
+        self.0.count()
+    }
+}
+
+impl ExactSizeIterator for PayloadIterator<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl core::iter::FusedIterator for PayloadIterator<'_> {}
 
 #[cfg(test)]
 mod tests {
@@ -1557,7 +1254,7 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
         ]);
-        compact(&mut message);
+        message.compact();
         assert_eq!(
             message.data(),
             &[0x5001_BB00, 0x0000_0000, 0x0000_0000, 0x0000_0000,]
@@ -1572,7 +1269,7 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
         ]);
-        compact(&mut message);
+        message.compact();
         assert_eq!(
             message.data(),
             &[0x5003_BB00, 0x0100_0000, 0x0000_0000, 0x0000_0000,]
@@ -1591,26 +1288,27 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
         ]);
-        compact(&mut message);
+        message.compact();
+        // NOTE: the unused bytes are reserved, and are zeroed (M2-104-UM §7.8).
         assert_eq!(
             message.data(),
-            &[0x5001_BB00, 0x0100_0000, 0x0000_0000, 0x0000_0000,]
+            &[0x5001_BB00, 0x0000_0000, 0x0000_0000, 0x0000_0000,]
         );
     }
 
     #[test]
     fn empty_packet_is_compact() {
-        assert!(is_compact(&Sysex8([
+        assert!(sysex_ump::is_compact::<Sysex8Layout>(&[
             0x5001_BB00_u32,
             0x0000_0000,
             0x0000_0000,
             0x0000_0000,
-        ])))
+        ]))
     }
 
     #[test]
     fn two_empty_packets_are_not_compact() {
-        assert!(!is_compact(&Sysex8([
+        assert!(!sysex_ump::is_compact::<Sysex8Layout>(&[
             0x5011_BB00_u32,
             0x0000_0000,
             0x0000_0000,
@@ -1619,22 +1317,22 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
             0x0000_0000,
-        ])))
+        ]))
     }
 
     #[test]
     fn non_full_complete_message_is_compact() {
-        assert!(is_compact(&Sysex8([
+        assert!(sysex_ump::is_compact::<Sysex8Layout>(&[
             0x5002_BB00_u32,
             0x0000_0000,
             0x0000_0000,
             0x0000_0000,
-        ])))
+        ]))
     }
 
     #[test]
     fn two_full_packets_is_compact() {
-        assert!(is_compact(&Sysex8([
+        assert!(sysex_ump::is_compact::<Sysex8Layout>(&[
             0x501E_BB00_u32,
             0x0000_0000,
             0x0000_0000,
@@ -1643,12 +1341,12 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
             0x0000_0000,
-        ])))
+        ]))
     }
 
     #[test]
     fn non_full_start_is_not_compact() {
-        assert!(!is_compact(&Sysex8([
+        assert!(!sysex_ump::is_compact::<Sysex8Layout>(&[
             0x5012_BB00_u32,
             0x0000_0000,
             0x0000_0000,
@@ -1657,7 +1355,7 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
             0x0000_0000,
-        ])))
+        ]))
     }
 
     #[test]
@@ -1734,7 +1432,7 @@ mod tests {
             0x0000_0000,
             0x0000_0000,
         ]);
-        compact(&mut message);
+        message.compact();
         assert_eq!(
             message.data(),
             &[
@@ -1754,102 +1452,6 @@ mod tests {
                 0x2829_2A2B,
                 0x2C2D_2E2F,
                 0x3031_0000,
-            ]
-        );
-    }
-
-    #[test]
-    fn move_payload_tail_no_op() {
-        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
-        message.set_payload((0..20).chain(core::iter::repeat_n(0, 20)));
-        message.move_payload_tail(0, 0);
-        let payload = message.payload().collect::<std::vec::Vec<u8>>();
-        assert_eq!(payload.len(), 40);
-        assert_eq!(
-            payload,
-            std::vec![
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]
-        );
-    }
-
-    #[test]
-    fn move_entire_payload_one_place() {
-        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
-        message.set_payload((0..20).chain(core::iter::repeat_n(0, 20)));
-        message.move_payload_tail(0, 1);
-        let payload = message.payload().collect::<std::vec::Vec<u8>>();
-        assert_eq!(payload.len(), 40);
-        assert_eq!(
-            payload,
-            std::vec![
-                0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]
-        );
-    }
-
-    #[test]
-    fn move_half_payload_one_place() {
-        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
-        message.set_payload((0..20).chain(core::iter::repeat_n(0, 20)));
-        message.move_payload_tail(10, 11);
-        let payload = message.payload().collect::<std::vec::Vec<u8>>();
-        assert_eq!(payload.len(), 40);
-        assert_eq!(
-            payload,
-            std::vec![
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]
-        );
-    }
-
-    #[test]
-    fn move_half_payload_one_place_back() {
-        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
-        message.set_payload((0..20).chain(core::iter::repeat_n(0, 20)));
-        message.move_payload_tail(10, 9);
-        let payload = message.payload().collect::<std::vec::Vec<u8>>();
-        assert_eq!(payload.len(), 40);
-        assert_eq!(
-            payload,
-            std::vec![
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]
-        );
-    }
-
-    #[test]
-    fn move_half_payload_to_front() {
-        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
-        message.set_payload((0..20).chain(core::iter::repeat_n(0, 20)));
-        message.move_payload_tail(10, 0);
-        let payload = message.payload().collect::<std::vec::Vec<u8>>();
-        assert_eq!(payload.len(), 40);
-        assert_eq!(
-            payload,
-            std::vec![
-                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]
-        );
-    }
-
-    #[test]
-    fn move_end_to_front() {
-        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
-        message.set_payload((0..20).chain(core::iter::repeat_n(0, 20)));
-        message.move_payload_tail(30, 0);
-        let payload = message.payload().collect::<std::vec::Vec<u8>>();
-        assert_eq!(payload.len(), 40);
-        assert_eq!(
-            payload,
-            std::vec![
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             ]
         );
     }
@@ -1977,6 +1579,8 @@ mod tests {
             message.try_append_payload(0..20),
             Err(crate::error::BufferOverflow)
         );
+        // NOTE: on overflow the payload is left empty
+        assert_eq!(message.data(), &[0x5001_0000, 0x0, 0x0, 0x0]);
     }
 
     #[test]
@@ -2068,6 +1672,214 @@ mod tests {
                 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
                 44, 45, 46, 47, 48, 49, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
             ],
+        );
+    }
+
+    #[test]
+    fn set_stream_id() {
+        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
+        message.set_payload(0..20);
+        message.set_stream_id(0xBB);
+        assert_eq!(
+            message.data(),
+            &[
+                0x501E_BB00,
+                0x0102_0304,
+                0x0506_0708,
+                0x090A_0B0C,
+                0x5038_BB0D,
+                0x0E0F_1011,
+                0x1213_0000,
+                0x0000_0000,
+            ]
+        );
+    }
+
+    #[test]
+    fn shrinking_payload_zeroes_unused_bytes_of_complete_packet() {
+        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
+        message.set_payload(1..10);
+        message.set_payload(1..3);
+        assert_eq!(message.data(), &[0x5003_0001, 0x0200_0000, 0x0, 0x0]);
+    }
+
+    const UMP_30_BYTE_PAYLOAD: [u32; 12] = [
+        0x541E_BB00,
+        0x0102_0304,
+        0x0506_0708,
+        0x090A_0B0C,
+        0x542E_BB0D,
+        0x0E0F_1011,
+        0x1213_1415,
+        0x1617_1819,
+        0x5435_BB1A,
+        0x1B1C_1D00,
+        0x0000_0000,
+        0x0000_0000,
+    ];
+
+    #[test]
+    fn payload_nth_to_start_of_next_packet() {
+        let message = Sysex8::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.nth(13), Some(0x0D));
+        assert_eq!(payload.len(), 16);
+    }
+
+    #[test]
+    fn payload_nth_from_offset_to_start_of_next_packet() {
+        let message = Sysex8::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.next(), Some(0x00));
+        assert_eq!(payload.nth(12), Some(0x0D));
+        assert_eq!(payload.len(), 16);
+    }
+
+    #[test]
+    fn payload_over_exhaustive_nth_then_nth() {
+        let message = Sysex8::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.nth(30), None);
+        assert_eq!(payload.nth(1), None);
+        assert_eq!(payload.len(), 0);
+    }
+
+    #[test]
+    fn payload_next_after_exhaustive_nth() {
+        let message = Sysex8::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.nth(29), Some(0x1D));
+        assert_eq!(payload.next(), None);
+        assert_eq!(payload.len(), 0);
+    }
+
+    #[test]
+    fn payload_size_hint() {
+        let message = Sysex8::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.size_hint(), (30, Some(30)));
+        payload.nth(4);
+        assert_eq!(payload.size_hint(), (25, Some(25)));
+    }
+
+    #[test]
+    fn payload_count() {
+        let message = Sysex8::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        payload.nth(4);
+        assert_eq!(payload.count(), 25);
+    }
+
+    #[test]
+    fn debug() {
+        let message = Sysex8::<std::vec::Vec<u32>>::new();
+        assert_eq!(
+            std::format!("{message:?}"),
+            "Sysex8([0x50010000, 0x00000000, 0x00000000, 0x00000000])"
+        );
+    }
+
+    #[test]
+    fn append_payload_to_message_with_short_continue_packet() {
+        let buffer = [
+            0x501E_0000_u32,
+            0x0102_0304,
+            0x0506_0708,
+            0x090A_0B0C,
+            0x5023_000D,
+            0x0E00_0000,
+            0x0000_0000,
+            0x0000_0000,
+            0x5032_000F,
+            0x0000_0000,
+            0x0000_0000,
+            0x0000_0000,
+        ];
+        use crate::traits::RebufferInto;
+        let mut message: Sysex8<std::vec::Vec<u32>> =
+            Sysex8::try_from(&buffer[..]).unwrap().rebuffer_into();
+        message.insert_payload(16..18, 16);
+        assert_eq!(
+            message.payload().collect::<std::vec::Vec<u8>>(),
+            (0..18).collect::<std::vec::Vec<u8>>(),
+        );
+    }
+
+    #[test]
+    fn payload_nth_across_packets_to_start_of_packet() {
+        let message = Sysex8::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        let mut payload = message.payload();
+        assert_eq!(payload.nth(26), Some(0x1A));
+        assert_eq!(payload.len(), 3);
+    }
+
+    #[test]
+    fn growing_payload_keeps_stream_id_in_new_packets() {
+        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
+        message.set_stream_id(0xBB);
+        message.set_payload(0..20);
+        assert_eq!(
+            message.data(),
+            &[
+                0x501E_BB00,
+                0x0102_0304,
+                0x0506_0708,
+                0x090A_0B0C,
+                0x5038_BB0D,
+                0x0E0F_1011,
+                0x1213_0000,
+                0x0000_0000,
+            ]
+        );
+        assert_eq!(
+            Sysex8::try_from(message.data()).map(|m| m.stream_id()),
+            Ok(0xBB)
+        );
+    }
+
+    #[test]
+    fn splice_payload_inclusive_range() {
+        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
+        message.set_payload(0..5);
+        message.splice_payload([0xA, 0xB].into_iter(), 1..=3);
+        assert_eq!(
+            message.payload().collect::<std::vec::Vec<u8>>(),
+            std::vec![0, 0xA, 0xB, 4]
+        );
+    }
+
+    #[test]
+    fn splice_payload_excluded_start_bound() {
+        use core::ops::Bound;
+        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
+        message.set_payload(0..5);
+        message.splice_payload(
+            [0xA, 0xB].into_iter(),
+            (Bound::Excluded(1), Bound::Excluded(4)),
+        );
+        assert_eq!(
+            message.payload().collect::<std::vec::Vec<u8>>(),
+            std::vec![0, 1, 0xA, 0xB, 4]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "after the payload")]
+    fn splice_payload_range_past_the_end() {
+        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
+        message.set_payload(0..5);
+        message.splice_payload(core::iter::empty(), 3..6);
+    }
+
+    #[test]
+    #[should_panic(expected = "after its end")]
+    fn splice_payload_range_start_after_end() {
+        use core::ops::Bound;
+        let mut message = Sysex8::<std::vec::Vec<u32>>::new();
+        message.set_payload(0..5);
+        message.splice_payload(
+            core::iter::empty(),
+            (Bound::Included(3), Bound::Excluded(2)),
         );
     }
 }

@@ -1,4 +1,7 @@
-use crate::{error, sysex8};
+use crate::{
+    detail::sysex_ump::{self, Sysex8Layout},
+    error, sysex8,
+};
 
 #[derive(Eq, PartialEq, Clone)]
 pub struct Packet(pub(crate) [u32; 4]);
@@ -25,7 +28,8 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for Packet {
             ));
         }
 
-        status_from_data(data)?;
+        let status = status_from_data(data)?;
+        validate_number_of_bytes(data, &status)?;
 
         Ok(Packet({
             let mut buffer = [0x0; 4];
@@ -96,59 +100,14 @@ fn status_from_data(data: &[u32]) -> Result<Status, error::InvalidData> {
     }
 }
 
-pub struct PayloadIterator<'a> {
-    data: &'a [u32; 4],
-    index: usize,
-}
-
-impl core::iter::Iterator for PayloadIterator<'_> {
-    type Item = u8;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        use crate::detail::BitOps;
-        if self.index >= self.packet_size() {
-            return None;
-        }
-        let v = self.data[(self.index + 3) / 4].octet((self.index + 3) % 4);
-        self.index += 1;
-        Some(v)
-    }
-
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        use crate::detail::BitOps;
-        if self.index + n >= self.packet_size() {
-            self.index += n;
-            return None;
-        }
-        let v = self.data[(self.index + n + 3) / 4].octet((self.index + n + 3) % 4);
-        self.index = (self.index + n).min(13);
-        Some(v)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.len();
-        (len, Some(len))
-    }
-
-    fn count(self) -> usize {
-        self.len()
-    }
-}
-
-impl core::iter::FusedIterator for PayloadIterator<'_> {}
-
-impl core::iter::ExactSizeIterator for PayloadIterator<'_> {
-    fn len(&self) -> usize {
-        self.packet_size() - self.index
-    }
-}
-
-impl PayloadIterator<'_> {
-    fn packet_size(&self) -> usize {
-        use crate::detail::BitOps;
-        let len = u8::from(self.data[0].nibble(3)) as usize - 1;
-        debug_assert!(len <= 13);
-        len
+/// Check the packet's # of bytes field: 1 to 14, or 0xF in an unexpected end packet.
+fn validate_number_of_bytes(data: &[u32], status: &Status) -> Result<(), error::InvalidData> {
+    use crate::detail::BitOps;
+    match (u8::from(data[0].nibble(3)), status) {
+        (1..=14, _) | (0xF, Status::UnexpectedEnd(PreviousDataValidity::Invalid)) => Ok(()),
+        _ => Err(error::InvalidData(
+            sysex8::ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES,
+        )),
     }
 }
 
@@ -159,11 +118,8 @@ impl Packet {
     pub fn stream_id(&self) -> u8 {
         sysex8::stream_id_from_packet(&self.0[..])
     }
-    pub fn payload<'a>(&'a self) -> PayloadIterator<'a> {
-        PayloadIterator {
-            data: &self.0,
-            index: 0,
-        }
+    pub fn payload(&self) -> sysex_ump::PacketPayload<'_, Sysex8Layout> {
+        sysex_ump::PacketPayload::new(&self.0)
     }
 }
 
@@ -429,5 +385,87 @@ mod tests {
         assert_eq!(iter.len(), 13);
         iter.next();
         assert_eq!(iter.len(), 12);
+    }
+
+    #[test]
+    #[allow(clippy::iter_nth_zero)]
+    fn payload_nth_then_next_returns_the_following_byte() {
+        let buffer = [0x5004_0001, 0x0203_0000, 0x0, 0x0];
+        let message = Packet::try_from(&buffer[..]).unwrap();
+        let mut iter = message.payload();
+        assert_eq!(iter.nth(0), Some(0x01));
+        assert_eq!(iter.next(), Some(0x02));
+        assert_eq!(iter.len(), 1);
+    }
+
+    #[test]
+    fn payload_over_exhaustive_nth_should_leave_iter_length_0() {
+        let buffer = [0x5004_0001, 0x0203_0000, 0x0, 0x0];
+        let message = Packet::try_from(&buffer[..]).unwrap();
+        let mut iter = message.payload();
+        assert_eq!(iter.nth(5), None);
+        assert_eq!(iter.len(), 0);
+    }
+
+    #[test]
+    fn unexpected_end_invalid_data_has_empty_payload() {
+        let buffer = [0x503F_0000, 0x0, 0x0, 0x0];
+        let message = Packet::try_from(&buffer[..]).unwrap();
+        assert_eq!(message.payload().count(), 0);
+        assert_eq!(message.payload().next(), None);
+    }
+
+    #[test]
+    fn construction_zero_number_of_bytes() {
+        assert!(Packet::try_from(&[0x5000_0000, 0x0, 0x0, 0x0][..]).is_err());
+    }
+
+    #[test]
+    fn construction_number_of_bytes_0xf_with_data() {
+        assert!(Packet::try_from(&[0x503F_0001, 0x0, 0x0, 0x0][..]).is_err());
+    }
+
+    #[test]
+    fn construction_number_of_bytes_0xf_with_trailing_data() {
+        assert!(Packet::try_from(&[0x503F_0000, 0x0100_0000, 0x0, 0x0][..]).is_err());
+    }
+
+    #[test]
+    fn construction_number_of_bytes_0xf_in_start_packet() {
+        assert!(Packet::try_from(&[0x501F_0000, 0x0, 0x0, 0x0][..]).is_err());
+    }
+
+    #[test]
+    fn stream_id_non_trivial() {
+        let packet = Packet::try_from(&[0x5001_BB00, 0x0, 0x0, 0x0][..]).unwrap();
+        assert_eq!(packet.stream_id(), 0xBB);
+    }
+
+    #[test]
+    fn debug() {
+        let packet = Packet::try_from(&[0x5001_BB00, 0x0, 0x0, 0x0][..]).unwrap();
+        assert_eq!(
+            std::format!("{packet:?}"),
+            "Packet([0x5001BB00, 0x00000000, 0x00000000, 0x00000000])"
+        );
+    }
+
+    #[test]
+    fn set_group() {
+        use crate::Grouped;
+        let mut packet = Packet::try_from(&[0x5401_BB00, 0x0, 0x0, 0x0][..]).unwrap();
+        packet.set_group(crate::ux::u4::new(0xA));
+        assert_eq!(&*packet, &[0x5A01_BB00, 0x0, 0x0, 0x0][..]);
+    }
+
+    #[test]
+    fn payload_size_hint_and_count() {
+        let buffer = [0x5004_0001, 0x0203_0000, 0x0, 0x0];
+        let message = Packet::try_from(&buffer[..]).unwrap();
+        let mut iter = message.payload();
+        assert_eq!(iter.size_hint(), (3, Some(3)));
+        iter.next();
+        assert_eq!(iter.size_hint(), (2, Some(2)));
+        assert_eq!(iter.count(), 2);
     }
 }

@@ -2,3 +2,4 @@
 /Cargo.lock
 .envrc.local
 .direnv/
+mutants.out*/

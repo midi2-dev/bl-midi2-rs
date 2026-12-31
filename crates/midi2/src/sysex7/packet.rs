@@ -1,4 +1,7 @@
-use crate::{error, sysex7};
+use crate::{
+    detail::sysex_ump::{self, Sysex7Layout},
+    error, sysex7,
+};
 
 #[derive(Eq, PartialEq, Clone)]
 pub struct Packet(pub(crate) [u32; 2]);
@@ -69,71 +72,13 @@ pub enum Status {
     End,
 }
 
-pub struct PayloadIterator<'a> {
-    data: &'a [u32; 2],
-    index: usize,
-}
-
-impl core::iter::Iterator for PayloadIterator<'_> {
-    type Item = crate::ux::u7;
-    fn next(&mut self) -> Option<Self::Item> {
-        use crate::detail::BitOps;
-        if self.index >= self.packet_size() {
-            return None;
-        }
-        let v = self.data[(self.index + 2) / 4].septet((self.index + 2) % 4);
-        self.index += 1;
-        Some(v)
-    }
-
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        use crate::detail::BitOps;
-        if self.index + n >= self.packet_size() {
-            self.index = (self.index + n).min(6);
-            return None;
-        }
-        let v = self.data[(self.index + n + 2) / 4].septet((self.index + n + 2) % 4);
-        self.index += n + 1;
-        Some(v)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.len();
-        (len, Some(len))
-    }
-
-    fn count(self) -> usize {
-        self.len()
-    }
-}
-
-impl core::iter::FusedIterator for PayloadIterator<'_> {}
-
-impl core::iter::ExactSizeIterator for PayloadIterator<'_> {
-    fn len(&self) -> usize {
-        self.packet_size() - self.index
-    }
-}
-
-impl PayloadIterator<'_> {
-    fn packet_size(&self) -> usize {
-        use crate::detail::BitOps;
-        let len = u8::from(self.data[0].nibble(3)) as usize;
-        debug_assert!(len <= 6);
-        len
-    }
-}
-
 impl Packet {
     pub fn status(&self) -> Status {
         status_from_data(&self.0[..]).unwrap()
     }
 
-    pub fn payload<'a>(&'a self) -> PayloadIterator<'a> {
-        PayloadIterator {
-            data: &self.0,
-            index: 0,
-        }
+    pub fn payload(&self) -> sysex_ump::PacketPayload<'_, Sysex7Layout> {
+        sysex_ump::PacketPayload::new(&self.0)
     }
 }
 
@@ -380,5 +325,49 @@ mod tests {
         assert_eq!(iter.len(), 6);
         iter.nth(2);
         assert_eq!(iter.len(), 3);
+    }
+
+    #[test]
+    fn payload_over_exhaustive_nth_on_short_packet_should_leave_iter_length_0() {
+        let buffer = [0x3002_0102, 0x0000_0000];
+        let message = Packet::try_from(&buffer[..]).unwrap();
+        let mut iter = message.payload();
+        assert_eq!(iter.nth(4), None);
+        assert_eq!(iter.len(), 0);
+    }
+
+    #[test]
+    fn debug() {
+        let packet = Packet::try_from(&[0x3402_0001, 0x0000_0000][..]).unwrap();
+        assert_eq!(
+            std::format!("{packet:?}"),
+            "Packet([0x34020001, 0x00000000])"
+        );
+    }
+
+    #[test]
+    fn group() {
+        use crate::Grouped;
+        let packet = Packet::try_from(&[0x3402_0001, 0x0000_0000][..]).unwrap();
+        assert_eq!(packet.group(), ux::u4::new(0x4));
+    }
+
+    #[test]
+    fn set_group() {
+        use crate::Grouped;
+        let mut packet = Packet::try_from(&[0x3402_0001, 0x0000_0000][..]).unwrap();
+        packet.set_group(ux::u4::new(0xA));
+        assert_eq!(&*packet, &[0x3A02_0001, 0x0000_0000][..]);
+    }
+
+    #[test]
+    fn payload_size_hint_and_count() {
+        let buffer = [0x3003_0102, 0x0300_0000];
+        let message = Packet::try_from(&buffer[..]).unwrap();
+        let mut iter = message.payload();
+        assert_eq!(iter.size_hint(), (3, Some(3)));
+        iter.next();
+        assert_eq!(iter.size_hint(), (2, Some(2)));
+        assert_eq!(iter.count(), 2);
     }
 }
