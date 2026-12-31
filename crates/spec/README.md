@@ -15,16 +15,16 @@ generate read-only parsers from it.
   message type to one of the groups below.
 - One file per message type:
 
-  | File | Message type | Messages |
-  |---|---|---|
-  | `utility.ksy` | 0x0 | Utility |
-  | `system_common.ksy` | 0x1 | System Common and System Real Time |
-  | `channel_voice1.ksy` | 0x2 | MIDI 1.0 Channel Voice |
-  | `sysex7.ksy` | 0x3 | System Exclusive (7-bit) |
-  | `channel_voice2.ksy` | 0x4 | MIDI 2.0 Channel Voice |
-  | `sysex8.ksy` | 0x5 | System Exclusive 8 (8-bit) |
-  | `flex_data.ksy` | 0xD | Flex Data |
-  | `ump_stream.ksy` | 0xF | UMP Stream |
+  | File                 | Message type | Messages                           |
+  | -------------------- | ------------ | ---------------------------------- |
+  | `utility.ksy`        | 0x0          | Utility                            |
+  | `system_common.ksy`  | 0x1          | System Common and System Real Time |
+  | `channel_voice1.ksy` | 0x2          | MIDI 1.0 Channel Voice             |
+  | `sysex7.ksy`         | 0x3          | System Exclusive (7-bit)           |
+  | `channel_voice2.ksy` | 0x4          | MIDI 2.0 Channel Voice             |
+  | `sysex8.ksy`         | 0x5          | System Exclusive 8 (8-bit)         |
+  | `flex_data.ksy`      | 0xD          | Flex Data                          |
+  | `ump_stream.ksy`     | 0xF          | UMP Stream                         |
 
 - `ksy/common.ksy`: enumerations shared by several groups.
 
@@ -80,44 +80,44 @@ compiler ignores keys starting with `-`, so the extensions don't affect it.
 
 On `ump.ksy`'s `meta`, and no other file's, so the revision is written once:
 
-| Key | Meaning |
-|---|---|
+| Key                                      | Meaning                      |
+| ---------------------------------------- | ---------------------------- |
 | `-midi2-spec: {document, version, date}` | The specification described. |
 
 On a group file's `meta`:
 
-| Key | Meaning |
-|---|---|
+| Key                           | Meaning                                                                                                                                        |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-midi2-dispatch: [field, …]` | The fields whose constants tell the group's messages apart, most significant first. Each `switch-on` case key is their constants concatenated. |
 
 On a message type:
 
-| Key | Meaning |
-|---|---|
-| `-midi2-size: {ump-words: N}` | The message is one packet of N words. |
+| Key                                           | Meaning                                                                                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `-midi2-size: {ump-words: N}`                 | The message is one packet of N words.                                                                                                                        |
 | `-midi2-size: {ump-words: N, repeated: true}` | The message is one or more packets of N words, each laid out as the type's `seq`. Fields other than the payload repeat in every packet, with the same value. |
-| `-midi2-format: field` | For a repeated message, the field (a `common::packet_format`) saying whether a packet is the whole message, or its start, a continuation, or its end. |
-| `-midi2-bytes-of: message` | The type is the MIDI 1.0 byte stream form of `message`. Fields with the same id hold the same value. |
-| `-midi2-size: {bytes: N}` / `{min-bytes: N}` | The size of a byte stream form. |
+| `-midi2-format: field`                        | For a repeated message, the field (a `common::packet_format`) saying whether a packet is the whole message, or its start, a continuation, or its end.        |
+| `-midi2-bytes-of: message`                    | The type is the MIDI 1.0 byte stream form of `message`. Fields with the same id hold the same value.                                                         |
+| `-midi2-size: {bytes: N}` / `{min-bytes: N}`  | The size of a byte stream form.                                                                                                                              |
 
 On a field of a `seq`:
 
-| Key | Meaning |
-|---|---|
-| `-midi2-hidden: true` | The field is a raw part of a derived value (below), not a value in its own right. |
-| `-midi2-encoding: <encoding>` | The field's data has an algorithmic encoding, described below. |
-| `-midi2-length: <expression>` | The number of valid bytes in an encoded field, e.g. `number_of_bytes - 1`. |
-| `-midi2-optional: {absent: value}` | The enum value meaning the field is absent. |
-| `-midi2-signed: true` | The field is a two's complement signed integer. |
+| Key                                | Meaning                                                                           |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `-midi2-hidden: true`              | The field is a raw part of a derived value (below), not a value in its own right. |
+| `-midi2-encoding: <encoding>`      | The field's data has an algorithmic encoding, described below.                    |
+| `-midi2-length: <expression>`      | The number of valid bytes in an encoded field, e.g. `number_of_bytes - 1`.        |
+| `-midi2-optional: {absent: value}` | The enum value meaning the field is absent.                                       |
+| `-midi2-signed: true`              | The field is a two's complement signed integer.                                   |
 
 On a value instance (a derived value):
 
-| Key | Meaning |
-|---|---|
-| `-midi2-concat: [msb, …, lsb]` | The fields' bits concatenated, most significant first. |
-| `-midi2-array: [first, …]` | The fields' values as an array. |
+| Key                                             | Meaning                                                                                                                         |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `-midi2-concat: [msb, …, lsb]`                  | The fields' bits concatenated, most significant first.                                                                          |
+| `-midi2-array: [first, …]`                      | The fields' values as an array.                                                                                                 |
 | `-midi2-union: {discriminant, payload, absent}` | A tagged union: the discriminant's enum value chooses how the payload is read, and `absent`, if given, means there is no value. |
-| `-midi2-optional: {selector, present, absent}` | The value is present when the selector field is `present`. Writing no value sets the selector to `absent`. |
+| `-midi2-optional: {selector, present, absent}`  | The value is present when the selector field is `present`. Writing no value sets the selector to `absent`.                      |
 
 An instance without one of the first three keys is another field's value,
 given in its `value`. Every instance also has a Kaitai `value` expression
@@ -125,9 +125,9 @@ computing it, for Kaitai's own parsers.
 
 On an enumeration value (verbose form):
 
-| Key | Meaning |
-|---|---|
-| `-midi2-default: true` | The enumeration's default value. |
+| Key                                    | Meaning                                                                                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-midi2-default: true`                 | The enumeration's default value.                                                                                                                           |
 | `-midi2-payload: {fixed: {int, frac}}` | As a union discriminant, the payload is an unsigned fixed point number with `int` integer and `frac` fractional bits. Otherwise it is an unsigned integer. |
 
 ### Encodings
