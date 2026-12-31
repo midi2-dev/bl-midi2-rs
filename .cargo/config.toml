@@ -1,3 +1,0 @@
-[alias]
-# NOTE: regenerates midi2's message code from midi2-spec; `cargo codegen --check` verifies it.
-codegen = "run --quiet --package midi2-codegen --"

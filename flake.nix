@@ -57,6 +57,10 @@
             pkgs.git-cliff
             # Compiles midi2-spec's Kaitai Struct files, to check they are standard .ksy.
             pkgs.kaitai-struct-compiler
+            # Runs the development commands in the justfile.
+            pkgs.just
+            # Runs the fuzz targets in fuzz/ (`just fuzz`).
+            pkgs.cargo-fuzz
           ];
 
           shellHook = ''

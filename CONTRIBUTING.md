@@ -1,9 +1,9 @@
 # Contributing
 
 Contributions are more than welcome!
-The library is still in its early development phase. 
+The library is still in its early development phase.
 There is not even a definite road map at this point.
-Please utilise the Issues feature on GitHub 
+Please utilise the Issues feature on GitHub
 or open a PR from your own fork to start a discussion ☺️..
 
 ## 🛠️ Setting up 🛠️
@@ -16,10 +16,13 @@ Please use the provided nix flake for development:
 
 It installs and configures:
 
-* Rust toolchain
-* [pre-commit](https://pre-commit.com)
-* [release-plz](https://release-plz.dev) and [git-cliff](https://git-cliff.org),
+- Rust toolchain
+- [pre-commit](https://pre-commit.com)
+- [just](https://just.systems), to run the development commands below
+- [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz), to run the fuzz targets
+- [release-plz](https://release-plz.dev) and [git-cliff](https://git-cliff.org),
   to preview releases and the changelog
+- the [Kaitai Struct](https://kaitai.io) compiler, to check the message description
 
 If you use [direnv](https://direnv.net/),
 the `.envrc` enters that shell for you whenever you `cd` into the repo.
@@ -50,10 +53,10 @@ To run every hook over the whole repo:
 The project uses trunk-based development.
 `main` is the trunk and the only long-lived branch.
 
-* Branch off `main`, keep the branch short-lived,
+- Branch off `main`, keep the branch short-lived,
   and open a PR back into `main`.
-* CI runs on every PR and every push to `main`.
-* `main` should always be releasable:
+- CI runs on every PR and every push to `main`.
+- `main` should always be releasable:
   nothing is held back on a separate development branch.
 
 ## 🚀 Releases and versions 🚀
@@ -64,9 +67,9 @@ and [release-plz](https://release-plz.dev) picks the next one.
 On every push to `main`, the [release workflow](.github/workflows/release.yml)
 rebuilds the `release` branch from `main`, as one commit holding:
 
-* the next version of each crate that changed;
-* the new section of `CHANGELOG.md`;
-* the version in the README's installation snippet.
+- the next version of each crate that changed;
+- the new section of `CHANGELOG.md`;
+- the version in the README's installation snippet.
 
 The workflow also runs CI on the branch.
 When nothing is waiting to be released, it deletes the branch,
@@ -78,9 +81,9 @@ so a maintainer opens the PR from `release` into `main` by hand.
 The PR stays up to date as `main` moves on.
 When it is merged, the workflow publishes the new versions to crates.io and tags them:
 
-* `midi2` gets a tag `<version>` (for example `0.12.0`, as before)
+- `midi2` gets a tag `<version>` (for example `0.12.0`, as before)
   and a GitHub release, whose notes are that version's changelog;
-* `midi2-spec` gets a tag `midi2-spec-v<version>`.
+- `midi2-spec` gets a tag `midi2-spec-v<version>`.
 
 Don't push to the `release` branch:
 the workflow overwrites it on the next push to `main`.
@@ -117,43 +120,67 @@ Set `GITHUB_TOKEN` to have it list new contributors.
 
 release-plz works out each crate's bump from two things, and uses the larger:
 
-* **The commits that touched that crate's files.**
+- **The commits that touched that crate's files.**
   A breaking commit (`feat!:`, or a `BREAKING CHANGE:` footer) is a breaking bump,
   which below 1.0 means the minor version goes up.
   Any other commit is a patch bump.
   The scope in `feat(sysex)` is for people reading the history:
   release-plz goes by the files a commit changed, not by its scope.
-* **[cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks).**
+- **[cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks).**
   It compares `midi2`'s public API with the last published version.
   If the API broke, the bump becomes breaking even when no commit said so.
 
 Commit with that in mind:
 
-* **Mark with `!` what cargo-semver-checks can't see,** such as a change of behaviour.
+- **Mark with `!` what cargo-semver-checks can't see,** such as a change of behaviour.
   It does catch an API break that you forgot to mark.
-* **Keep a breaking change in a commit of its own,** touching only the crate it breaks.
+- **Keep a breaking change in a commit of its own,** touching only the crate it breaks.
   The `!` applies to every crate the commit touches.
+
+## Commands
+
+The [justfile](justfile) holds the project's development commands.
+Run `just` on its own to list them.
+
+| Command         | What it does                                                                          |
+| --------------- | ------------------------------------------------------------------------------------- |
+| `just build`    | Builds the whole project. Arguments go to `cargo build`.                              |
+| `just test`     | Tests the whole project. Arguments go to `cargo test`.                                |
+| `just generate` | Regenerates the message code (see below). `just generate --check` only checks it.     |
+| `just fuzz`     | Runs each sysex fuzz target for 60 seconds. `just fuzz 600` runs each for 10 minutes. |
+
+"The whole project" is every crate in the workspace but the fuzz targets,
+which only cargo-fuzz can build.
+Plain `cargo build` and `cargo test` cover the same crates.
 
 ## 🧱 Building 🧱
 
-To build, simply follow the usual cargo flow.
-
 ```shell
-> cargo build --all --all-features
+> just build --all-features
 ```
 
-## Tests
+## 🧪 Tests 🧪
 
-The project currently has a unit test, and documentation test coverage,
-but no integration test coverage yet.
-To run all the tests, follow the usual cargo flow.
-
+The project has unit and documentation tests, but no integration tests yet.
 When adding new features please try to cover the new code
 with appropriate unit test cases.
 
 ```shell
-> cargo test --all --all-features
+> just test --all-features
 ```
+
+### Fuzzing
+
+The [fuzz targets](fuzz/fuzz_targets) feed random payloads through
+the sysex7 and sysex8 messages and check that they come back unchanged.
+
+```shell
+> just fuzz
+```
+
+They run without a sanitizer, so the stable toolchain can build them.
+A failing input is saved in `fuzz/artifacts`; replay it with
+`cargo fuzz run --sanitizer none <target> fuzz/artifacts/<target>/<file>`.
 
 ## 🧬 Regenerating messages 🧬
 
@@ -164,10 +191,10 @@ Don't edit those files: change the description, or the generator in
 [`midi2-codegen`](crates/codegen), and regenerate:
 
 ```shell
-> cargo codegen
+> just generate
 ```
 
-CI fails if a generated file is out of date; `cargo codegen --check` runs the same check.
+CI fails if a generated file is out of date; `just generate --check` runs the same check.
 
 Rust-specific choices the description leaves out live in
 [`crates/codegen/src/bindings.rs`](crates/codegen/src/bindings.rs):
@@ -182,11 +209,11 @@ from its description in the spec to the Rust you call.
 
 ### The workspace
 
-| Crate | Path | Published | What it holds |
-|---|---|---|---|
-| `midi2` | [`crates/midi2`](crates/midi2) | yes | The library: buffers, traits, message types and their codecs. |
-| `midi2-spec` | [`crates/spec`](crates/spec) | yes | The description of every UMP message in [Kaitai Struct](https://kaitai.io), and a loader that reads it into a model. |
-| `midi2-codegen` | [`crates/codegen`](crates/codegen) | no | Reads that model and writes the Rust for each message. |
+| Crate           | Path                               | Published | What it holds                                                                                                        |
+| --------------- | ---------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
+| `midi2`         | [`crates/midi2`](crates/midi2)     | yes       | The library: buffers, traits, message types and their codecs.                                                        |
+| `midi2-spec`    | [`crates/spec`](crates/spec)       | yes       | The description of every UMP message in [Kaitai Struct](https://kaitai.io), and a loader that reads it into a model. |
+| `midi2-codegen` | [`crates/codegen`](crates/codegen) | no        | Reads that model and writes the Rust for each message.                                                               |
 
 `midi2` doesn't depend on the other two:
 the code they produce is checked in, so building `midi2` runs no generator.
@@ -202,29 +229,35 @@ reserved bits included, so it reads like the figure in the spec:
 note_on:
   doc: MIDI 2.0 Note On.
   doc-ref: M2-104-UM §7.4.2
-  -midi2-size: {ump-words: 2}
+  -midi2-size: { ump-words: 2 }
   seq:
-    - {id: message_type, type: b4, valid: 0x4}
-    - {id: group, type: b4}
-    - {id: status, type: b4, valid: 0b1001}
-    - {id: channel, type: b4}
-    - {id: reserved_0, type: b1}
-    - {id: note_number, type: b7, doc: The note to start.}
-    - {id: attribute_type, type: u1, enum: note_attribute_type, -midi2-hidden: true}
-    - {id: velocity, type: u2, doc: How hard the note was struck.}
-    - {id: attribute_data, type: u2, -midi2-hidden: true}
+    - { id: message_type, type: b4, valid: 0x4 }
+    - { id: group, type: b4 }
+    - { id: status, type: b4, valid: 0b1001 }
+    - { id: channel, type: b4 }
+    - { id: reserved_0, type: b1 }
+    - { id: note_number, type: b7, doc: The note to start. }
+    - {
+        id: attribute_type,
+        type: u1,
+        enum: note_attribute_type,
+        -midi2-hidden: true,
+      }
+    - { id: velocity, type: u2, doc: How hard the note was struck. }
+    - { id: attribute_data, type: u2, -midi2-hidden: true }
   instances:
     attribute:
       value: attribute_data
-      -midi2-union: {discriminant: attribute_type, payload: attribute_data, absent: none}
+      -midi2-union:
+        { discriminant: attribute_type, payload: attribute_data, absent: none }
 ```
 
-* `valid` marks a constant: the message type and the status.
-* Keys beginning with `-midi2-` carry what Kaitai has no construct for, such as sizes,
+- `valid` marks a constant: the message type and the status.
+- Keys beginning with `-midi2-` carry what Kaitai has no construct for, such as sizes,
   values built from several fields, and fields that only feed another.
   Kaitai's own compiler ignores them, so the files stay standard `.ksy`,
   and CI compiles them with it.
-* A MIDI 1.0 message also has a `…_bytes` type, linked to its UMP type with `-midi2-bytes-of`.
+- A MIDI 1.0 message also has a `…_bytes` type, linked to its UMP type with `-midi2-bytes-of`.
   Fields with the same id in both are one field that lives in both forms.
 
 [`midi2-spec`'s README](crates/spec/README.md) is the reference for these conventions.
@@ -243,15 +276,15 @@ Nothing in the model is Rust-specific: a Zig or C++ port can start from the same
 
 ### 3. The generator
 
-`cargo codegen` runs [`midi2-codegen`](crates/codegen/src/main.rs),
+`just generate` runs [`midi2-codegen`](crates/codegen/src/main.rs),
 which writes one `generated.rs` into each group's module
 and [`message/generated.rs`](crates/midi2/src/message/generated.rs) for `UmpMessage` and `BytesMessage`.
 
-* [`layout.rs`](crates/codegen/src/layout.rs) turns each field into a property type.
-* [`message.rs`](crates/codegen/src/message.rs) emits a message's struct, accessors, constructors and trait impls.
-* [`aggregate.rs`](crates/codegen/src/aggregate.rs) emits each group's enum and its dispatch.
-* [`enums.rs`](crates/codegen/src/enums.rs) emits enums such as `Tonic`.
-* [`bindings.rs`](crates/codegen/src/bindings.rs) holds every choice the description leaves to Rust:
+- [`layout.rs`](crates/codegen/src/layout.rs) turns each field into a property type.
+- [`message.rs`](crates/codegen/src/message.rs) emits a message's struct, accessors, constructors and trait impls.
+- [`aggregate.rs`](crates/codegen/src/aggregate.rs) emits each group's enum and its dispatch.
+- [`enums.rs`](crates/codegen/src/enums.rs) emits enums such as `Tonic`.
+- [`bindings.rs`](crates/codegen/src/bindings.rs) holds every choice the description leaves to Rust:
   which fields use hand-written codecs, cargo features, and the traits each group's enum implements.
   When the generator needs Rust-only knowledge, it goes here, never in the `.ksy` files.
 
@@ -290,20 +323,20 @@ the `Rebuffer*` conversions, and `From<NoteOn<B>>` for `ChannelVoice2<B>` and `U
 A message is a thin wrapper around a buffer `B`.
 Every accessor reads or writes the buffer directly: nothing is decoded ahead of time.
 
-* **Buffers** ([`buffer.rs`](crates/midi2/src/buffer.rs)):
+- **Buffers** ([`buffer.rs`](crates/midi2/src/buffer.rs)):
   `Buffer` is anything that can lend a slice of `u32` (`Ump`) or `u8` (`Bytes`).
   `BufferMut` unlocks setters, `BufferDefault` unlocks `new()`,
   and `BufferResize` or `BufferTryResize` let a message grow.
   So the same `NoteOn` works over `&[u32]`, `[u32; 4]` or `Vec<u32>`.
-* **Properties** ([`detail/property.rs`](crates/midi2/src/detail/property.rs)):
+- **Properties** ([`detail/property.rs`](crates/midi2/src/detail/property.rs)):
   `ReadProperty`, `WriteProperty` and `ResizeProperty` say how a value is read, validated and written.
-* **Field types** ([`detail/fields.rs`](crates/midi2/src/detail/fields.rs)):
+- **Field types** ([`detail/fields.rs`](crates/midi2/src/detail/fields.rs)):
   generic properties whose layout is in const parameters.
   `UmpBits<T, WORD, MSB, LSB>` is a field of the UMP form;
   `HybridBits<…>` also has a position in the MIDI 1.0 byte form;
   `Constant`, `UmpEnum`, `UmpU14`, `UmpOptional…`, `UmpUnion` and the rest cover the other shapes.
   The value types implement `FieldValue` or `FieldEnum`.
-* **Hand-written codecs** stay next to their group:
+- **Hand-written codecs** stay next to their group:
   Note On's attribute (`channel_voice2/attribute.rs`), the per-note controller (`controller.rs`),
   key signature sharps and flats (`flex_data/set_key_signature.rs`),
   the text of flex data and UMP stream messages, and the sysex payloads.
@@ -317,6 +350,5 @@ which now holds only its tests.
 
 1. Edit the group's `.ksy` file. Check fields against the spec's figures, and give each message a `doc-ref`.
 2. If the message needs something Rust-specific, such as a hand-written codec, add it to `bindings.rs`.
-3. Run `cargo codegen`, then `cargo test --workspace --all-features`.
+3. Run `just generate`, then `just test --all-features`.
 4. Add tests next to the message, in its own file, as the existing ones do.
-

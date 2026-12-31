@@ -1,6 +1,9 @@
 [workspace]
 members = ["crates/*", "examples/*", "fuzz"]
-default-members = ["crates/midi2"]
+# NOTE: everything but the fuzz targets, which only cargo-fuzz can build, so a
+# plain `cargo build` or `cargo test` (and `just build` or `just test`) covers
+# the whole project.
+default-members = ["crates/*", "examples/*"]
 resolver = "2"
 
 [workspace.metadata]
