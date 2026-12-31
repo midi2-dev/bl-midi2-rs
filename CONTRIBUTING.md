@@ -175,6 +175,148 @@ the hand-written types and codecs a field uses (text, sysex payloads, controller
 cargo features, and the traits each group's enum implements.
 [`midi2-spec`'s README](crates/spec/README.md) documents the description's conventions.
 
-## 🌍 A Tour of midi2 🌍 
+## 🌍 A Tour of midi2 🌍
 
-todo
+This section follows one message, MIDI 2.0 Note On,
+from its description in the spec to the Rust you call.
+
+### The workspace
+
+| Crate | Path | Published | What it holds |
+|---|---|---|---|
+| `midi2` | [`crates/midi2`](crates/midi2) | yes | The library: buffers, traits, message types and their codecs. |
+| `midi2-spec` | [`crates/spec`](crates/spec) | yes | The description of every UMP message in [Kaitai Struct](https://kaitai.io), and a loader that reads it into a model. |
+| `midi2-codegen` | [`crates/codegen`](crates/codegen) | no | Reads that model and writes the Rust for each message. |
+
+`midi2` doesn't depend on the other two:
+the code they produce is checked in, so building `midi2` runs no generator.
+
+### 1. The description
+
+Each message group has a `.ksy` file in [`crates/spec/ksy`](crates/spec/ksy),
+one per UMP message type, and [`ump.ksy`](crates/spec/ksy/ump.ksy) ties them together.
+A message is a Kaitai type whose `seq` lists every field from the most significant bit of word 0,
+reserved bits included, so it reads like the figure in the spec:
+
+```yaml
+note_on:
+  doc: MIDI 2.0 Note On.
+  doc-ref: M2-104-UM §7.4.2
+  -midi2-size: {ump-words: 2}
+  seq:
+    - {id: message_type, type: b4, valid: 0x4}
+    - {id: group, type: b4}
+    - {id: status, type: b4, valid: 0b1001}
+    - {id: channel, type: b4}
+    - {id: reserved_0, type: b1}
+    - {id: note_number, type: b7, doc: The note to start.}
+    - {id: attribute_type, type: u1, enum: note_attribute_type, -midi2-hidden: true}
+    - {id: velocity, type: u2, doc: How hard the note was struck.}
+    - {id: attribute_data, type: u2, -midi2-hidden: true}
+  instances:
+    attribute:
+      value: attribute_data
+      -midi2-union: {discriminant: attribute_type, payload: attribute_data, absent: none}
+```
+
+* `valid` marks a constant: the message type and the status.
+* Keys beginning with `-midi2-` carry what Kaitai has no construct for, such as sizes,
+  values built from several fields, and fields that only feed another.
+  Kaitai's own compiler ignores them, so the files stay standard `.ksy`,
+  and CI compiles them with it.
+* A MIDI 1.0 message also has a `…_bytes` type, linked to its UMP type with `-midi2-bytes-of`.
+  Fields with the same id in both are one field that lives in both forms.
+
+[`midi2-spec`'s README](crates/spec/README.md) is the reference for these conventions.
+
+### 2. The model
+
+[`midi2_spec::load()`](crates/spec/src/load.rs) parses the files and works out each field's position:
+`note_number` above is word 0, bits 14 to 8.
+It returns a [`Spec`](crates/spec/src/model.rs) of `Group`s, `Message`s, `Field`s and `Enum`s.
+It then checks the description against the rules in [`validate.rs`](crates/spec/src/validate.rs):
+fields fill their packet exactly and stay inside one 32-bit word,
+constants fit their fields, every message has a dispatch case, references resolve, and so on.
+[`tests/profile.rs`](crates/spec/tests/profile.rs) breaks each rule once to show that its check fires.
+
+Nothing in the model is Rust-specific: a Zig or C++ port can start from the same `.ksy` files.
+
+### 3. The generator
+
+`cargo codegen` runs [`midi2-codegen`](crates/codegen/src/main.rs),
+which writes one `generated.rs` into each group's module
+and [`message/generated.rs`](crates/midi2/src/message/generated.rs) for `UmpMessage` and `BytesMessage`.
+
+* [`layout.rs`](crates/codegen/src/layout.rs) turns each field into a property type.
+* [`message.rs`](crates/codegen/src/message.rs) emits a message's struct, accessors, constructors and trait impls.
+* [`aggregate.rs`](crates/codegen/src/aggregate.rs) emits each group's enum and its dispatch.
+* [`enums.rs`](crates/codegen/src/enums.rs) emits enums such as `Tonic`.
+* [`bindings.rs`](crates/codegen/src/bindings.rs) holds every choice the description leaves to Rust:
+  which fields use hand-written codecs, cargo features, and the traits each group's enum implements.
+  When the generator needs Rust-only knowledge, it goes here, never in the `.ksy` files.
+
+### 4. The generated code
+
+For Note On, the generator writes:
+
+```rust
+/// MIDI 2.0 Note On.
+///
+/// Specified in M2-104-UM §7.4.2.
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub struct NoteOn<B: crate::buffer::Ump>(pub(crate) B);
+
+impl<B: crate::buffer::Ump> NoteOn<B> {
+    pub fn note_number(&self) -> crate::ux::u7 {
+        crate::detail::property::read::<UmpBits<crate::ux::u7, 0, 14, 8>, B>(&self.0)
+    }
+    pub fn set_note_number(&mut self, value: crate::ux::u7)
+    where
+        B: crate::buffer::BufferMut,
+    {
+        crate::detail::property::write::<UmpBits<crate::ux::u7, 0, 14, 8>, B>(&mut self.0, value);
+    }
+    // …
+}
+```
+
+and with it `try_from` (which validates every property),
+the `new` family of constructors, `Data`, `Size`, `Grouped`, `Channeled`, `Debug`,
+the `Rebuffer*` conversions, and `From<NoteOn<B>>` for `ChannelVoice2<B>` and `UmpMessage<B>`.
+`ChannelVoice2::try_from` reads the status nibble and dispatches to the matching message.
+
+### 5. The runtime underneath
+
+A message is a thin wrapper around a buffer `B`.
+Every accessor reads or writes the buffer directly: nothing is decoded ahead of time.
+
+* **Buffers** ([`buffer.rs`](crates/midi2/src/buffer.rs)):
+  `Buffer` is anything that can lend a slice of `u32` (`Ump`) or `u8` (`Bytes`).
+  `BufferMut` unlocks setters, `BufferDefault` unlocks `new()`,
+  and `BufferResize` or `BufferTryResize` let a message grow.
+  So the same `NoteOn` works over `&[u32]`, `[u32; 4]` or `Vec<u32>`.
+* **Properties** ([`detail/property.rs`](crates/midi2/src/detail/property.rs)):
+  `ReadProperty`, `WriteProperty` and `ResizeProperty` say how a value is read, validated and written.
+* **Field types** ([`detail/fields.rs`](crates/midi2/src/detail/fields.rs)):
+  generic properties whose layout is in const parameters.
+  `UmpBits<T, WORD, MSB, LSB>` is a field of the UMP form;
+  `HybridBits<…>` also has a position in the MIDI 1.0 byte form;
+  `Constant`, `UmpEnum`, `UmpU14`, `UmpOptional…`, `UmpUnion` and the rest cover the other shapes.
+  The value types implement `FieldValue` or `FieldEnum`.
+* **Hand-written codecs** stay next to their group:
+  Note On's attribute (`channel_voice2/attribute.rs`), the per-note controller (`controller.rs`),
+  key signature sharps and flats (`flex_data/set_key_signature.rs`),
+  the text of flex data and UMP stream messages, and the sysex payloads.
+  `bindings.rs` points the generator at them.
+
+Each message keeps a file of its own, such as
+[`channel_voice2/note_on.rs`](crates/midi2/src/channel_voice2/note_on.rs),
+which now holds only its tests.
+
+### Changing or adding a message
+
+1. Edit the group's `.ksy` file. Check fields against the spec's figures, and give each message a `doc-ref`.
+2. If the message needs something Rust-specific, such as a hand-written codec, add it to `bindings.rs`.
+3. Run `cargo codegen`, then `cargo test --workspace --all-features`.
+4. Add tests next to the message, in its own file, as the existing ones do.
+
