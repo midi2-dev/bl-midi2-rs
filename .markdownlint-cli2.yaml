@@ -1,0 +1,40 @@
+# markdownlint checks the markdown; prettier formats it. Rules that prettier
+# already settles are set to agree with its output.
+# Rules: https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md
+config:
+  default: true
+  # NOTE: the docs break lines by sentence and clause, not at a fixed width.
+  line-length: false
+  # NOTE: the module READMEs under midi2/src/ are the modules' rustdoc, which
+  # opens with a summary sentence rather than a heading.
+  first-line-heading: false
+  heading-style:
+    style: atx
+  ul-style:
+    style: dash
+  emphasis-style:
+    style: underscore
+  strong-style:
+    style: asterisk
+  code-block-style:
+    style: fenced
+  code-fence-style:
+    style: backtick
+  # NOTE: a hard line break is two trailing spaces, as in the README's caution.
+  no-trailing-spaces:
+    br_spaces: 2
+  # NOTE: the module READMEs repeat headings such as "Fixed Size" and
+  # "Grouped" under different parents.
+  no-duplicate-heading:
+    siblings_only: true
+  # NOTE: tables are aligned so they read as columns unrendered; prettier
+  # aligns them.
+  table-column-style:
+    style: aligned
+
+# NOTE: skips what git ignores, such as target/ and .worktrees/.
+gitignore: true
+
+ignores:
+  # NOTE: git-cliff writes the changelog; see cliff.toml.
+  - CHANGELOG.md

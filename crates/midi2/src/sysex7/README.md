@@ -82,7 +82,7 @@ assert_eq!(
 );
 
 // Borrowed messages are immutable and their lifetimes are
-// tied to the original buffer. 
+// tied to the original buffer.
 //
 // To create an owned version use the `Rebuffer` traits.
 
@@ -114,7 +114,7 @@ let mut message = sysex7::Sysex7::<[u8; 22]>::new();
 // only fallible methods are available
 assert_eq!(message.try_set_payload((0u8..20u8).map(u7::new)), Ok(()));
 assert_eq!(
-    message.data(), 
+    message.data(),
     &[
         0xF0, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C,
         0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0xF7,

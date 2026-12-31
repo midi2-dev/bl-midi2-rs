@@ -27,7 +27,7 @@ assert_eq!(message.control_data(), u7::new(0x37));
 
 ## Grouped
 
-`channel_voice1` messages are [Grouped](crate::Grouped) 
+`channel_voice1` messages are [Grouped](crate::Grouped)
 when backed with [Ump](crate::buffer::Ump) buffers.
 
 ## Aggregate Message
@@ -57,7 +57,7 @@ match message {
 ## Generic Over [Unit](crate::buffer::Unit)
 
 `channel_voice1` messages can also be represented with [Bytes](crate::buffer::Bytes) buffers
- as well as [Ump](crate::buffer::Ump) buffers.
+as well as [Ump](crate::buffer::Ump) buffers.
 
 ```rust
 use midi2::{

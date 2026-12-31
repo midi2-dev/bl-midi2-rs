@@ -1,0 +1,8 @@
+# Prettier formats the markdown only; see the prettier hook in
+# .pre-commit-config.yaml.
+overrides:
+  - files: "*.md"
+    options:
+      # NOTE: the docs break lines by sentence and clause, not at a fixed width,
+      # so keep the line breaks as written.
+      proseWrap: preserve

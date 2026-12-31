@@ -48,6 +48,19 @@ To run every hook over the whole repo:
 > pre-commit run --all-files
 ```
 
+The markdown is formatted with [prettier](https://prettier.io)
+and linted with [markdownlint](https://github.com/DavidAnson/markdownlint),
+and CI checks both.
+Lines break where the sentence or clause does, not at a fixed width,
+and prettier aligns the columns of tables so they read unrendered.
+The rules are in [.markdownlint-cli2.yaml](.markdownlint-cli2.yaml).
+To format and lint the markdown alone:
+
+```shell
+> pre-commit run prettier --all-files
+> pre-commit run markdownlint-cli2 --all-files
+```
+
 ## 🌳 Branching 🌳
 
 The project uses trunk-based development.

@@ -3,7 +3,7 @@ MIDI System Common and System Real Time messages.
 ## Abstract over [Buffer](crate::buffer::Buffer)
 
 System Common and System Real Time messages can be represented
-with classical MIDI byte arrays or with the MIDI 2.0 Universal 
+with classical MIDI byte arrays or with the MIDI 2.0 Universal
 Message Packet formats.
 
 As such, types in this module are abstract over [Buffer](crate::buffer::Buffer).
@@ -20,7 +20,7 @@ message.set_song(u7::new(0x42));
 assert_eq!(message.data(), &[0xF3, 0x42]);
 ```
 
-And when backed by a buffer with `Unit = u32` the underlying data is 
+And when backed by a buffer with `Unit = u32` the underlying data is
 encoded into Universal Message Packets.
 
 ```rust
@@ -34,8 +34,8 @@ assert_eq!(message.data(), &[0x13F3_4200]);
 
 ## Fixed Size
 
-`system_common` messages always fit within an 
-array of 'u32' size 1 or greater, when represented 
+`system_common` messages always fit within an
+array of 'u32' size 1 or greater, when represented
 with a [Ump](crate::buffer::Ump) buffer.
 
 ```rust
@@ -45,8 +45,8 @@ let _ = SongSelect::<[u32; 1]>::new();
 let _ = SongSelect::<[u32; 4]>::new();
 ```
 
-`system_common` messages always fit within an 
-array of 'u8' size 3 or greater, when represented 
+`system_common` messages always fit within an
+array of 'u8' size 3 or greater, when represented
 with a [Bytes](crate::buffer::Bytes) buffer.
 
 ```rust

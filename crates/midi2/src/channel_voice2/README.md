@@ -22,7 +22,7 @@ assert_eq!(message.channel(), u4::new(0x8));
 assert_eq!(message.note_number(), u7::new(0x5E));
 assert_eq!(message.velocity(), 0x6A14);
 assert_eq!(
-    message.attribute(), 
+    message.attribute(),
     Some(NoteAttribute::Pitch7_9(Fixed7_9::from_num(70.52)))
 );
 ```
@@ -69,7 +69,7 @@ match message {
 
 ## Fixed Size
 
-All `channel_voice1` messages are Fixed size and will fit 
+All `channel_voice1` messages are Fixed size and will fit
 into an array of [u32] size 2 or greater.
 
 ```rust

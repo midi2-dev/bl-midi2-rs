@@ -13,11 +13,11 @@ See [the official MIDI 2.0 specification](https://midi.org/)
 for more details on the data protocol standard.
 
 > [!CAUTION]
-> 
+>
 > This project is still in early development.  
 > Expect breaking changes and bugs, and please report any issues you encounter.
 
-We would welcome contributions! 
+We would welcome contributions!
 Please refer to the [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Strongly Typed Message Wrappers
@@ -25,7 +25,6 @@ Please refer to the [CONTRIBUTING.md](CONTRIBUTING.md)
 A strongly typed message wrapper is provided for every message in the MIDI 2.0 specification.
 The wrappers are generated from [midi2-spec](https://crates.io/crates/midi2-spec),
 a language-agnostic description of the UMP format in [Kaitai Struct](https://kaitai.io).
-
 
 ```rust
 use midi2::prelude::*;
@@ -48,7 +47,7 @@ assert_eq!(note_on.data(), &[0x489A_5E00, 0x6A14_0000]);
 let mut composer_name = flex_data::ComposerName::<Vec<u32>>::new();
 composer_name.set_name("Pinch b2b Peverelist");
 assert_eq!(
-    composer_name.data(), 
+    composer_name.data(),
     &[
         0xD050_0105,
         0x5069_6E63,
@@ -179,11 +178,11 @@ use midi2::prelude::*;
 
 let mut message = sysex8::Sysex8::<[u32; 16]>::new();
 
-// in this mode methods which would require a 
+// in this mode methods which would require a
 // buffer resize are fallible
 assert_eq!(message.try_set_payload(0..50), Ok(()));
 
-// if there's not enough room in the buffer to 
+// if there's not enough room in the buffer to
 // accommodate the resize then an overflow error is returned.
 assert_eq!(message.try_set_payload(0..60), Err(midi2::error::BufferOverflow));
 ```
@@ -244,7 +243,7 @@ assert_eq!(owned.data(), &[0x4899_5E03, 0x6A14_E98A])
 
 ## Support For Classical MIDI Byte Stream Messages
 
-Messages which can be represented in classical MIDI byte stream format are also supported. 
+Messages which can be represented in classical MIDI byte stream format are also supported.
 To do this simply use a backing buffer over `u8` instead of `u32`! ✨🎩
 
 ```rust

@@ -31,6 +31,19 @@ repos:
   hooks:
   - id: codespell
     args: [-I, codespell-ignore, -w]
+- repo: https://github.com/rbubley/mirrors-prettier
+  rev: v3.10.3
+  hooks:
+  - id: prettier
+    # NOTE: formats the markdown only. Its settings are in .prettierrc.yaml.
+    types_or: [markdown]
+    stages: [pre-commit]
+- repo: https://github.com/DavidAnson/markdownlint-cli2
+  rev: v0.25.0
+  hooks:
+  - id: markdownlint-cli2
+    # NOTE: its settings are in .markdownlint-cli2.yaml.
+    stages: [pre-commit]
 ci:
   autofix_commit_msg: |
       ci: [pre-commit.ci] auto fixes from pre-commit.com hooks
