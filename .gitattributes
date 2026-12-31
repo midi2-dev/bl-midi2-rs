@@ -1,2 +1,2 @@
-# NOTE: generated from crates/spec/ksy by midi2-codegen (`cargo codegen`); see CONTRIBUTING.md.
+# NOTE: generated from crates/spec/ksy by midi2-codegen (`just generate`); see CONTRIBUTING.md.
 crates/midi2/src/**/generated.rs linguist-generated=true
