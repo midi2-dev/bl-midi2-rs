@@ -96,3 +96,29 @@ assert_eq!(message.payload_size(), 20);
 assert_eq!(message.try_set_payload(0..30), Err(midi2::error::BufferOverflow));
 assert_eq!(message.data(), &[0x5001_0000, 0x0, 0x0, 0x0]);
 ```
+
+## Unexpected end
+
+A sender that runs out of data mid-message ends it with an end packet whose
+`# of bytes` field is 0xF (M2-104-UM §7.8.1). The message is then aborted:
+its payload is the data received before the end, which might be incomplete.
+
+```rust
+use midi2::prelude::*;
+
+let buffer = [
+    0x541E_BB00_u32,
+    0x0102_0304,
+    0x0506_0708,
+    0x090A_0B0C,
+    0x543F_BB00,
+    0x0000_0000,
+    0x0000_0000,
+    0x0000_0000,
+];
+
+let message = sysex8::Sysex8::try_from(&buffer[..]).expect("Data is valid");
+
+assert!(message.is_aborted());
+assert_eq!(message.payload().collect::<Vec<u8>>(), (0..13).collect::<Vec<u8>>());
+```

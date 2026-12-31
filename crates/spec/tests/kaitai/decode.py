@@ -52,6 +52,12 @@ check("lyricist text", "".join(p.text for p in ms), "Gimme some signal!")
 m = decode([0x3016_0102, 0x0304_0506])[0]
 check("sysex7", (int(m.status), m.number_of_bytes, m.data), (1, 6, bytes([1, 2, 3, 4, 5, 6])))
 
+m = decode([0x541E_BB00, 0x0102_0304, 0x0506_0708, 0x090A_0B0C])[0]
+check("sysex8", (int(m.status), m.number_of_bytes, m.stream_id, m.data), (1, 14, 0xBB, bytes(range(13))))
+
+m = decode([0x543F_BB00, 0x0, 0x0, 0x0])[0]  # an unexpected end, M2-104-UM §7.8.1
+check("sysex8 unexpected end", (int(m.status), m.number_of_bytes, m.stream_id), (3, 0xF, 0xBB))
+
 m = decode([0x0020_1234])[0]
 check("utility timestamp", m.time_data, 0x1234)
 

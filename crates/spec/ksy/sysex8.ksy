@@ -24,11 +24,13 @@ types:
       - {id: status, type: b4, enum: 'common::packet_format'}
       - id: number_of_bytes
         type: b4
-        valid: {min: 1, max: 14}
+        valid: {min: 1, max: 15}
         doc: |
           The number of valid bytes in this UMP, counting the stream id and
-          the payload. The spec's value 0xF, which aborts a message in an end
-          UMP (M2-104-UM §7.8.1), is not yet described here.
+          the payload: 1 to 14. The value 0xF is only valid in an end UMP
+          whose data bytes are all zero: it ends a message unexpectedly,
+          when its earlier data might be incomplete (M2-104-UM §7.8.1), and
+          the UMP carries no payload.
       - id: stream_id
         type: u1
         doc: Distinguishes simultaneous System Exclusive 8 messages.

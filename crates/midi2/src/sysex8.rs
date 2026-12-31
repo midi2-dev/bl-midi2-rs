@@ -23,6 +23,9 @@ pub use packet::Packet;
 pub(crate) const UMP_MESSAGE_TYPE: u8 = 0x5;
 
 const ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES: &str = "Invalid number of payload bytes in packet";
+/// The # of bytes field of an unexpected end packet (M2-104-UM §7.8.1).
+const NUMBER_OF_BYTES_UNEXPECTED_END: u8 = 0xF;
+
 const ERR_INCONSISTENT_STREAM_ID: &str = "Inconsistent stream id fields across packets";
 
 // ***********************************************************************
@@ -58,18 +61,12 @@ impl<B: Ump> Property<B> for ValidPacketSizes {
 impl<'a, B: Ump> ReadProperty<'a, B> for ValidPacketSizes {
     fn read(_buffer: &'a B) -> Self::Type {}
     fn validate(buffer: &B) -> Result<(), InvalidData> {
-        if buffer
-            .buffer()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .take_while(|p| u8::from(p[0].nibble(0)) == UMP_MESSAGE_TYPE)
-            .any(|p| !(1..=14).contains(&u8::from(p[0].nibble(3))))
-        {
-            Err(InvalidData(ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES))
-        } else {
-            Ok(())
+        // NOTE: an unexpected end packet (# of bytes 0xF) is only valid as an end packet
+        // with no data, which the packet validation checks.
+        for packet in message_packets(buffer.buffer()) {
+            packet::validate_packet(packet)?;
         }
+        Ok(())
     }
 }
 
@@ -165,6 +162,15 @@ fn stream_id_from_packet(packet: &[u32]) -> u8 {
 }
 
 /// The leading packets of `buffer` with the sysex8 message type.
+fn message_packets(buffer: &[u32]) -> impl Iterator<Item = &[u32; 4]> {
+    buffer
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
+}
+
+/// The leading packets of `buffer` with the sysex8 message type.
 fn message_packets_mut<B: Ump + BufferMut>(buffer: &mut B) -> impl Iterator<Item = &mut [u32; 4]> {
     buffer
         .buffer_mut()
@@ -195,6 +201,19 @@ impl<B: Ump> Size<B> for Sysex8<B> {
 }
 
 impl<B: Ump> Sysex8<B> {
+    /// Whether the message ends in an unexpected end packet: the sender ran out of data
+    /// before the end of the message, and its earlier data might be incomplete
+    /// (M2-104-UM §7.8.1).
+    ///
+    /// The [payload](Sysex::payload) is then the data received before the end.
+    /// Changing the payload's size, as setting, splicing, inserting or appending
+    /// payload does, makes the message a normal, complete one.
+    /// [`set_byte`](Sysex::set_byte) keeps the unexpected end.
+    pub fn is_aborted(&self) -> bool {
+        let data = self.data();
+        u8::from(data[data.len() - 4].nibble(3)) == NUMBER_OF_BYTES_UNEXPECTED_END
+    }
+
     /// The words of the message, up to the end of its last packet.
     fn message_words_mut(&mut self) -> &mut [u32]
     where
@@ -1891,5 +1910,140 @@ mod tests {
                 .map(|message| message.data().len()),
             Ok(4),
         );
+    }
+
+    const ABORTED_MESSAGE: [u32; 8] = [
+        0x541E_BB00,
+        0x0102_0304,
+        0x0506_0708,
+        0x090A_0B0C,
+        0x543F_BB00,
+        0x0000_0000,
+        0x0000_0000,
+        0x0000_0000,
+    ];
+
+    #[test]
+    fn try_from_aborted_message() {
+        let message = Sysex8::try_from(&ABORTED_MESSAGE[..]).unwrap();
+        assert!(message.is_aborted());
+        assert_eq!(message.data(), &ABORTED_MESSAGE[..]);
+    }
+
+    #[test]
+    fn aborted_message_payload_is_the_data_before_the_abort() {
+        let message = Sysex8::try_from(&ABORTED_MESSAGE[..]).unwrap();
+        assert_eq!(message.payload_size(), 13);
+        assert_eq!(
+            message.payload().collect::<std::vec::Vec<u8>>(),
+            (0..13).collect::<std::vec::Vec<u8>>(),
+        );
+    }
+
+    #[test]
+    fn complete_message_is_not_aborted() {
+        let message = Sysex8::try_from(&UMP_30_BYTE_PAYLOAD[..]).unwrap();
+        assert!(!message.is_aborted());
+    }
+
+    #[test]
+    fn end_packet_with_only_a_stream_id_is_not_aborted() {
+        // NOTE: # of bytes 0x1 ends a message whose earlier data is valid (M2-104-UM §7.8.1)
+        let buffer = [
+            0x541E_BB00,
+            0x0102_0304,
+            0x0506_0708,
+            0x090A_0B0C,
+            0x5431_BB00,
+            0x0000_0000,
+            0x0000_0000,
+            0x0000_0000,
+        ];
+        let message = Sysex8::try_from(&buffer[..]).unwrap();
+        assert!(!message.is_aborted());
+        assert_eq!(message.payload_size(), 13);
+    }
+
+    #[test]
+    fn try_from_abort_in_start_packet() {
+        let buffer = [
+            0x541F_BB00,
+            0x0000_0000,
+            0x0000_0000,
+            0x0000_0000,
+            0x5432_BB00,
+            0x0000_0000,
+            0x0000_0000,
+            0x0000_0000,
+        ];
+        assert_eq!(
+            Sysex8::try_from(&buffer[..]),
+            Err(crate::error::InvalidData(
+                ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES
+            )),
+        );
+    }
+
+    #[test]
+    fn try_from_abort_in_complete_packet() {
+        assert_eq!(
+            Sysex8::try_from(&[0x540F_BB00, 0x0, 0x0, 0x0][..]),
+            Err(crate::error::InvalidData(
+                ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES
+            )),
+        );
+    }
+
+    #[test]
+    fn try_from_abort_with_data() {
+        let mut buffer = ABORTED_MESSAGE;
+        buffer[5] = 0x0100_0000;
+        assert_eq!(
+            Sysex8::try_from(&buffer[..]),
+            Err(crate::error::InvalidData(
+                ERR_INVALID_NUMBER_OF_PAYLOAD_BYTES
+            )),
+        );
+    }
+
+    #[test]
+    fn try_from_oversized_buffer() {
+        let message =
+            Sysex8::try_from(&[0x5002_BB01, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0][..]).unwrap();
+        assert_eq!(message.data(), &[0x5002_BB01, 0x0, 0x0, 0x0]);
+    }
+
+    #[test]
+    fn editing_the_payload_clears_the_abort() {
+        use crate::traits::RebufferInto;
+        let mut message: Sysex8<std::vec::Vec<u32>> = Sysex8::try_from(&ABORTED_MESSAGE[..])
+            .unwrap()
+            .rebuffer_into();
+        message.append_payload(13..15);
+        assert!(!message.is_aborted());
+        assert_eq!(
+            message.data(),
+            &[
+                0x541E_BB00,
+                0x0102_0304,
+                0x0506_0708,
+                0x090A_0B0C,
+                0x5433_BB0D,
+                0x0E00_0000,
+                0x0000_0000,
+                0x0000_0000,
+            ]
+        );
+    }
+
+    #[test]
+    fn set_byte_keeps_the_abort() {
+        use crate::traits::RebufferInto;
+        let mut message: Sysex8<std::vec::Vec<u32>> = Sysex8::try_from(&ABORTED_MESSAGE[..])
+            .unwrap()
+            .rebuffer_into();
+        message.set_byte(0xFF, 0);
+        assert!(message.is_aborted());
+        assert_eq!(message.payload().next(), Some(0xFF));
     }
 }

@@ -28,8 +28,7 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for Packet {
             ));
         }
 
-        let status = status_from_data(data)?;
-        validate_number_of_bytes(data, &status)?;
+        validate_packet(data)?;
 
         Ok(Packet({
             let mut buffer = [0x0; 4];
@@ -98,6 +97,14 @@ fn status_from_data(data: &[u32]) -> Result<Status, error::InvalidData> {
         }
         _ => Err(error::InvalidData("Invalid SysEx8 status byte")),
     }
+}
+
+/// Check the status and # of bytes fields of the packet starting at `data[0]`, and return
+/// its status.
+pub fn validate_packet(data: &[u32]) -> Result<Status, error::InvalidData> {
+    let status = status_from_data(data)?;
+    validate_number_of_bytes(data, &status)?;
+    Ok(status)
 }
 
 /// Check the packet's # of bytes field: 1 to 14, or 0xF in an unexpected end packet.
