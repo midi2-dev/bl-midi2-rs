@@ -11,6 +11,8 @@ pub mod channel_voice1;
 pub mod channel_voice2;
 #[cfg(feature = "flex-data")]
 pub mod flex_data;
+#[cfg(feature = "mixed-data-set")]
+pub mod mixed_data_set;
 #[cfg(feature = "sysex7")]
 pub mod sysex7;
 #[cfg(feature = "sysex8")]

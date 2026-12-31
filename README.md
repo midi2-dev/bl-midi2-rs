@@ -286,5 +286,6 @@ Here's a list of available features:
   - **channel-voice1** - Include message wrappers for the classical MIDI channel voice message type.
   - **sysex7** — Include message wrappers for the MIDI 7bit system exclusive message type.
   - **sysex8** - Include message wrappers for the MIDI 2.0 System Exclusive 8bit message type.
+  - **mixed-data-set** - Include message wrappers for the MIDI 2.0 Mixed Data Set message type (enables `sysex8`).
   - **system-common** - Include message wrappers for the MIDI 2.0 System Common / System Real Time message type.
   - **ump-stream** - Include message wrappers for the MIDI 2.0 Ump Stream message type.

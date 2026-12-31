@@ -144,6 +144,11 @@ pub fn group(group: &str) -> GroupBinding {
             feature: "sysex8",
             aggregate: None,
         },
+        // Hand-written in midi2 until the description covers it; the top level uses its feature.
+        "mixed_data_set" => GroupBinding {
+            feature: "mixed-data-set",
+            aggregate: None,
+        },
         other => panic!("No binding for group `{other}`"),
     }
 }
