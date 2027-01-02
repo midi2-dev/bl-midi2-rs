@@ -400,6 +400,48 @@ mod tests {
     }
 
     #[test]
+    fn read_text_bytes_multiple_of_12_length() {
+        let text = "Digital Audio Workstation - DAW36-16";
+        let mut message = UnknownMetadataText::<std::vec::Vec<u32>>::new();
+        message.set_text(text);
+        assert_eq!(
+            message.text_bytes().collect::<std::vec::Vec<u8>>(),
+            text.as_bytes()
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "std")]
+    fn read_string_multiple_of_12_length() {
+        let text = "Digital Audio Workstation - DAW36-16";
+        let mut message = UnknownMetadataText::<std::vec::Vec<u32>>::new();
+        message.set_text(text);
+        assert_eq!(message.text(), text);
+    }
+
+    #[test]
+    #[cfg(feature = "std")]
+    fn utf8_ending_on_packet_boundary() {
+        let buffer = [0xD010_0100, 0x3031_3233, 0x3435_3637, 0x3839_C3A9];
+        assert_eq!(
+            UnknownMetadataText::try_from(&buffer[..]).unwrap().text(),
+            "0123456789é"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "std")]
+    fn invalid_utf8_on_last_byte() {
+        let buffer = [0xD010_0100, 0x3031_3233, 0x3435_3637, 0x3839_30FF];
+        assert_eq!(
+            UnknownMetadataText::try_from(&buffer[..]),
+            Err(crate::error::InvalidData(
+                "Payload bytes do not represent a valid utf string"
+            )),
+        );
+    }
+
+    #[test]
     fn data() {
         assert_eq!(
             UnknownMetadataText::try_from(

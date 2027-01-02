@@ -147,7 +147,7 @@ impl<B: Ump> core::iter::FusedIterator for TextBytesIterator<'_, B> {}
 
 impl<B: Ump> TextBytesIterator<'_, B> {
     fn finished(&self) -> bool {
-        self.packet_index == self.buffer.len() / 4 - 1 && self.byte_index == 11
+        self.buffer.len() / 4 <= self.packet_index
     }
     fn advance(&mut self) {
         self.byte_index += 1;
