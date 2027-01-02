@@ -63,10 +63,10 @@ impl<B: crate::buffer::Ump> property::Property<B> for AttributeProperty {
 
 impl<'a, B: crate::buffer::Ump> property::ReadProperty<'a, B> for AttributeProperty {
     fn read(buffer: &'a B) -> Self::Type {
-        from_ump(buffer.buffer())
+        from_ump(crate::detail::words::Words::new(buffer).packet(0, 2))
     }
     fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        validate_ump(buffer.buffer())
+        validate_ump(crate::detail::words::Words::new(buffer).packet(0, 2))
     }
 }
 
@@ -77,7 +77,10 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> property::WriteProperty<B
         Ok(())
     }
     fn write(buffer: &mut B, v: Self::Type) {
-        write_attribute(buffer.buffer_mut(), v);
+        write_attribute(
+            crate::detail::words::WordsMut::new(buffer).packet_mut(0, 2),
+            v,
+        );
     }
     fn default() -> Self::Type {
         Default::default()

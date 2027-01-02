@@ -1,16 +1,17 @@
 #![doc = include_str!("sysex8/README.md")]
 
 use crate::{
-    buffer::{BufferMut, BufferResize, BufferTryResize, Ump},
+    buffer::{Buffer, BufferMut, BufferResize, BufferTryResize, Ump},
     detail::{
         helpers as message_helpers,
         property::{Property, ReadProperty, WriteProperty},
         sysex_splice,
         sysex_ump::{self, Sysex8Layout},
+        words::{Words, WordsMut},
         BitOps,
     },
     error::{BufferOverflow, InvalidData},
-    traits::{Data, Size, Sysex, SysexInternal, SysexTryResizeError},
+    traits::{Size, Sysex, SysexInternal, SysexTryResizeError},
     ux::u4,
 };
 
@@ -41,7 +42,7 @@ impl<'a, B: Ump> ReadProperty<'a, B> for ConsistentStatuses {
     fn read(_buffer: &'a B) -> Self::Type {}
     fn validate(buffer: &B) -> Result<(), InvalidData> {
         message_helpers::validate_sysex_group_statuses(
-            buffer.buffer(),
+            Words::new(buffer),
             |p| u8::from(p[0].nibble(2)) == 0x0,
             |p| u8::from(p[0].nibble(2)) == 0x1,
             |p| u8::from(p[0].nibble(2)) == 0x2,
@@ -63,7 +64,7 @@ impl<'a, B: Ump> ReadProperty<'a, B> for ValidPacketSizes {
     fn validate(buffer: &B) -> Result<(), InvalidData> {
         // NOTE: an unexpected end packet (# of bytes 0xF) is only valid as an end packet
         // with no data, which the packet validation checks.
-        for packet in message_packets(buffer.buffer()) {
+        for packet in message_packets(Words::new(buffer)) {
             packet::validate_packet(packet)?;
         }
         Ok(())
@@ -72,10 +73,10 @@ impl<'a, B: Ump> ReadProperty<'a, B> for ValidPacketSizes {
 
 impl<B: Ump + BufferMut> WriteProperty<B> for ValidPacketSizes {
     fn write(buffer: &mut B, _: Self::Type) {
-        for packet in message_packets_mut(buffer) {
+        for_each_message_packet_mut(buffer, |packet| {
             let sz = packet[0].nibble(3);
             packet[0].set_nibble(3, sz.max(u4::new(1)));
-        }
+        });
     }
     fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
@@ -91,11 +92,11 @@ impl<B: Ump> Property<B> for GroupProperty {
 
 impl<'a, B: Ump> ReadProperty<'a, B> for GroupProperty {
     fn read(buffer: &'a B) -> Self::Type {
-        buffer.buffer()[0].nibble(1)
+        Words::new(buffer).get(0).nibble(1)
     }
     fn validate(buffer: &B) -> Result<(), InvalidData> {
         message_helpers::sysex_group_consistent_groups(
-            buffer.buffer(),
+            Words::new(buffer),
             4,
             u4::new(UMP_MESSAGE_TYPE),
         )
@@ -104,9 +105,12 @@ impl<'a, B: Ump> ReadProperty<'a, B> for GroupProperty {
 
 impl<B: Ump + BufferMut> WriteProperty<B> for GroupProperty {
     fn write(buffer: &mut B, group: Self::Type) {
-        for packet in message_packets_mut(buffer) {
-            packet[0].set_nibble(1, group);
-        }
+        message_helpers::set_packet_groups(
+            WordsMut::new(buffer),
+            4,
+            u4::new(UMP_MESSAGE_TYPE),
+            group,
+        );
     }
     fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
@@ -124,18 +128,12 @@ impl<B: Ump> Property<B> for StreamIdProperty {
 
 impl<'a, B: Ump> ReadProperty<'a, B> for StreamIdProperty {
     fn read(buffer: &'a B) -> Self::Type {
-        stream_id_from_packet(buffer.buffer())
+        stream_id_from_packet(Words::new(buffer).packet(0, 4))
     }
     fn validate(buffer: &B) -> Result<(), InvalidData> {
-        let buffer = buffer.buffer();
-        let stream_id = stream_id_from_packet(buffer);
-        if buffer
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-            .all(|packet| stream_id_from_packet(packet) == stream_id)
-        {
+        let words = Words::new(buffer);
+        let stream_id = stream_id_from_packet(words.packet(0, 4));
+        if message_packets(words).all(|packet| stream_id_from_packet(packet) == stream_id) {
             Ok(())
         } else {
             Err(InvalidData(ERR_INCONSISTENT_STREAM_ID))
@@ -145,9 +143,9 @@ impl<'a, B: Ump> ReadProperty<'a, B> for StreamIdProperty {
 
 impl<B: Ump + BufferMut> WriteProperty<B> for StreamIdProperty {
     fn write(buffer: &mut B, id: Self::Type) {
-        for packet in message_packets_mut(buffer) {
+        for_each_message_packet_mut(buffer, |packet| {
             packet[0].set_octet(2, id);
-        }
+        });
     }
     fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
         Ok(())
@@ -161,23 +159,23 @@ fn stream_id_from_packet(packet: &[u32]) -> u8 {
     packet[0].octet(2)
 }
 
-/// The leading packets of `buffer` with the sysex8 message type.
-fn message_packets(buffer: &[u32]) -> impl Iterator<Item = &[u32; 4]> {
-    buffer
-        .as_chunks::<4>()
-        .0
-        .iter()
+/// The packets of the message at the start of `words`.
+fn message_packets<B: Buffer>(words: Words<'_, B>) -> impl Iterator<Item = &[u32]> {
+    words
+        .packets(4)
         .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
 }
 
-/// The leading packets of `buffer` with the sysex8 message type.
-fn message_packets_mut<B: Ump + BufferMut>(buffer: &mut B) -> impl Iterator<Item = &mut [u32; 4]> {
-    buffer
-        .buffer_mut()
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
+/// Apply `f` to each packet of the message at the start of `buffer`.
+fn for_each_message_packet_mut<B: Ump + BufferMut>(buffer: &mut B, mut f: impl FnMut(&mut [u32])) {
+    let mut words = WordsMut::new(buffer);
+    for index in 0..words.packet_count(4) {
+        let packet = words.packet_mut(index, 4);
+        if u8::from(packet[0].nibble(0)) != UMP_MESSAGE_TYPE {
+            return;
+        }
+        f(packet);
+    }
 }
 
 // ***********************************************************************
@@ -185,11 +183,8 @@ fn message_packets_mut<B: Ump + BufferMut>(buffer: &mut B) -> impl Iterator<Item
 
 impl<B: Ump> Size<B> for Sysex8<B> {
     fn size(&self) -> usize {
-        self.0
-            .buffer()
-            .as_chunks::<4>()
-            .0
-            .iter()
+        Words::new(&self.0)
+            .packets(4)
             .position(|p| {
                 let status: u8 = p[0].nibble(2).into();
                 status == 0x0 || status == 0x3
@@ -210,24 +205,30 @@ impl<B: Ump> Sysex8<B> {
     /// payload does, makes the message a normal, complete one.
     /// [`set_byte`](Sysex::set_byte) keeps the unexpected end.
     pub fn is_aborted(&self) -> bool {
-        let data = self.data();
-        u8::from(data[data.len() - 4].nibble(3)) == NUMBER_OF_BYTES_UNEXPECTED_END
+        let words = self.message_words();
+        let last_packet = words.packet(words.packet_count(4) - 1, 4);
+        u8::from(last_packet[0].nibble(3)) == NUMBER_OF_BYTES_UNEXPECTED_END
     }
 
     /// The words of the message, up to the end of its last packet.
-    fn message_words_mut(&mut self) -> &mut [u32]
+    fn message_words_mut(&mut self) -> WordsMut<'_, B>
     where
         B: BufferMut,
     {
         let size = self.size();
-        &mut self.0.buffer_mut()[..size]
+        WordsMut::new(&mut self.0).prefix(size)
+    }
+
+    /// The words of the message, up to the end of its last packet.
+    fn message_words(&self) -> Words<'_, B> {
+        Words::new(&self.0).prefix(self.size())
     }
 }
 
 impl<B: Ump> Sysex<B> for Sysex8<B> {
     type Byte = u8;
     type PayloadIterator<'a>
-        = PayloadIterator<'a>
+        = PayloadIterator<'a, B>
     where
         B: 'a;
 
@@ -235,7 +236,7 @@ impl<B: Ump> Sysex<B> for Sysex8<B> {
     where
         B::Unit: 'a,
     {
-        PayloadIterator(sysex_ump::Payload::new(self.data()))
+        PayloadIterator(sysex_ump::Payload::new(self.message_words()))
     }
 
     fn set_payload<D>(&mut self, data: D)
@@ -255,14 +256,14 @@ impl<B: Ump> Sysex<B> for Sysex8<B> {
     }
 
     fn payload_size(&self) -> usize {
-        sysex_ump::payload_len::<Sysex8Layout>(self.data())
+        sysex_ump::payload_len::<Sysex8Layout, _>(self.message_words())
     }
 
     fn set_byte(&mut self, byte: u8, index: usize)
     where
         B: BufferMut,
     {
-        sysex_ump::set_byte::<Sysex8Layout>(self.message_words_mut(), index, byte);
+        sysex_ump::set_byte::<Sysex8Layout, _>(self.message_words_mut(), index, byte);
     }
 
     fn splice_payload<D, R>(&mut self, data: D, range: R)
@@ -289,7 +290,7 @@ impl<B: Ump> SysexInternal<B> for Sysex8<B> {
     where
         B: BufferMut,
     {
-        sysex_ump::compact::<Sysex8Layout>(self.message_words_mut());
+        sysex_ump::compact::<Sysex8Layout, _>(self.message_words_mut());
     }
 
     fn resize(&mut self, payload_size: usize)
@@ -298,7 +299,7 @@ impl<B: Ump> SysexInternal<B> for Sysex8<B> {
     {
         self.0
             .resize(sysex_ump::words_for_payload::<Sysex8Layout>(payload_size));
-        sysex_ump::fit_payload::<Sysex8Layout>(self.0.buffer_mut(), payload_size, Ok(()))
+        sysex_ump::fit_payload::<Sysex8Layout, _>(WordsMut::new(&mut self.0), payload_size, Ok(()))
             .expect("The buffer was resized to fit");
     }
 
@@ -309,18 +310,22 @@ impl<B: Ump> SysexInternal<B> for Sysex8<B> {
         let resized = self
             .0
             .try_resize(sysex_ump::words_for_payload::<Sysex8Layout>(payload_size));
-        sysex_ump::fit_payload::<Sysex8Layout>(self.0.buffer_mut(), payload_size, resized)
+        sysex_ump::fit_payload::<Sysex8Layout, _>(WordsMut::new(&mut self.0), payload_size, resized)
     }
 
     fn byte(&self, index: usize) -> u8 {
-        sysex_ump::compact_byte::<Sysex8Layout>(self.data(), index)
+        sysex_ump::compact_byte::<Sysex8Layout, _>(self.message_words(), index)
     }
 
     fn write_byte(&mut self, index: usize, byte: u8)
     where
         B: BufferMut,
     {
-        sysex_ump::write_compact_byte::<Sysex8Layout>(self.message_words_mut(), index, byte);
+        sysex_ump::write_compact_byte::<Sysex8Layout, _>(
+            &mut self.message_words_mut(),
+            index,
+            byte,
+        );
     }
 }
 
@@ -331,10 +336,21 @@ impl<B: Ump> SysexInternal<B> for Sysex8<B> {
 ///
 /// Custom implementation of [nth](PayloadIterator::nth) has complexity O(n), where n is the
 /// number of packets it skips.
-#[derive(Debug, Clone)]
-pub struct PayloadIterator<'a>(sysex_ump::Payload<'a, Sysex8Layout>);
+pub struct PayloadIterator<'a, B>(sysex_ump::Payload<'a, Sysex8Layout, B>);
 
-impl Iterator for PayloadIterator<'_> {
+impl<B> Clone for PayloadIterator<'_, B> {
+    fn clone(&self) -> Self {
+        PayloadIterator(self.0.clone())
+    }
+}
+
+impl<B: Ump> core::fmt::Debug for PayloadIterator<'_, B> {
+    fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        fmt.debug_tuple("PayloadIterator").field(&self.0).finish()
+    }
+}
+
+impl<B: Ump> Iterator for PayloadIterator<'_, B> {
     type Item = u8;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -354,17 +370,18 @@ impl Iterator for PayloadIterator<'_> {
     }
 }
 
-impl ExactSizeIterator for PayloadIterator<'_> {
+impl<B: Ump> ExactSizeIterator for PayloadIterator<'_, B> {
     fn len(&self) -> usize {
         self.0.len()
     }
 }
 
-impl core::iter::FusedIterator for PayloadIterator<'_> {}
+impl<B: Ump> core::iter::FusedIterator for PayloadIterator<'_, B> {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::traits::Data;
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -1318,64 +1335,64 @@ mod tests {
 
     #[test]
     fn empty_packet_is_compact() {
-        assert!(sysex_ump::is_compact::<Sysex8Layout>(&[
-            0x5001_BB00_u32,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-        ]))
+        assert!(sysex_ump::is_compact::<Sysex8Layout, _>(Words::new(
+            &&[0x5001_BB00_u32, 0x0000_0000, 0x0000_0000, 0x0000_0000,][..]
+        )))
     }
 
     #[test]
     fn two_empty_packets_are_not_compact() {
-        assert!(!sysex_ump::is_compact::<Sysex8Layout>(&[
-            0x5011_BB00_u32,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x5031_BB00_u32,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-        ]))
+        assert!(!sysex_ump::is_compact::<Sysex8Layout, _>(Words::new(
+            &&[
+                0x5011_BB00_u32,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x5031_BB00_u32,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+            ][..]
+        )))
     }
 
     #[test]
     fn non_full_complete_message_is_compact() {
-        assert!(sysex_ump::is_compact::<Sysex8Layout>(&[
-            0x5002_BB00_u32,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-        ]))
+        assert!(sysex_ump::is_compact::<Sysex8Layout, _>(Words::new(
+            &&[0x5002_BB00_u32, 0x0000_0000, 0x0000_0000, 0x0000_0000,][..]
+        )))
     }
 
     #[test]
     fn two_full_packets_is_compact() {
-        assert!(sysex_ump::is_compact::<Sysex8Layout>(&[
-            0x501E_BB00_u32,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x503E_BB00_u32,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-        ]))
+        assert!(sysex_ump::is_compact::<Sysex8Layout, _>(Words::new(
+            &&[
+                0x501E_BB00_u32,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x503E_BB00_u32,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+            ][..]
+        )))
     }
 
     #[test]
     fn non_full_start_is_not_compact() {
-        assert!(!sysex_ump::is_compact::<Sysex8Layout>(&[
-            0x5012_BB00_u32,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x503E_BB00_u32,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-        ]))
+        assert!(!sysex_ump::is_compact::<Sysex8Layout, _>(Words::new(
+            &&[
+                0x5012_BB00_u32,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x503E_BB00_u32,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+            ][..]
+        )))
     }
 
     #[test]

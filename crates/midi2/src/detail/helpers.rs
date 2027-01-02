@@ -1,3 +1,13 @@
+#[cfg(any(
+    feature = "sysex7",
+    feature = "sysex8",
+    feature = "flex-data",
+    feature = "ump-stream"
+))]
+use crate::{buffer::Buffer, detail::words::Words};
+#[cfg(any(feature = "sysex7", feature = "sysex8", feature = "flex-data"))]
+use crate::{buffer::BufferMut, detail::words::WordsMut};
+
 #[cfg(any(feature = "sysex7", feature = "sysex8", feature = "flex-data"))]
 pub fn group_from_packet(p: &[u32]) -> crate::ux::u4 {
     use crate::detail::BitOps;
@@ -7,17 +17,18 @@ pub fn group_from_packet(p: &[u32]) -> crate::ux::u4 {
 pub const ERR_INCONSISTENT_GROUPS: &str = "Inconsistent groups across packets";
 
 #[cfg(any(feature = "sysex7", feature = "sysex8", feature = "flex-data"))]
-pub fn sysex_group_consistent_groups(
-    buffer: &[u32],
+pub fn sysex_group_consistent_groups<B: Buffer>(
+    words: Words<'_, B>,
     stride: usize,
     ump_type: crate::ux::u4,
 ) -> Result<(), crate::error::InvalidData> {
     use crate::detail::BitOps;
     use group_from_packet as gfp;
-    if buffer
-        .chunks_exact(stride)
+    let first = words.packet(0, stride);
+    if words
+        .packets(stride)
         .take_while(|chunk| chunk[0].nibble(0) == ump_type)
-        .all(|chunk| gfp(chunk) == gfp(buffer))
+        .all(|chunk| gfp(chunk) == gfp(first))
     {
         Ok(())
     } else {
@@ -43,8 +54,9 @@ pub fn validate_sysex_group_statuses<
     IsBegin: Fn(&[u32]) -> bool,
     IsContinue: Fn(&[u32]) -> bool,
     IsEnd: Fn(&[u32]) -> bool,
+    B: Buffer,
 >(
-    buffer: &[u32],
+    words: Words<'_, B>,
     is_complete: IsComplete,
     is_begin: IsBegin,
     is_continue: IsContinue,
@@ -54,8 +66,8 @@ pub fn validate_sysex_group_statuses<
 ) -> Result<(), crate::error::InvalidData> {
     use crate::{detail::BitOps, error::InvalidData};
 
-    let mut iter = buffer
-        .chunks(stride)
+    let mut iter = words
+        .packets(stride)
         .take_while(|chunk| chunk[0].nibble(0) == ump_type)
         .peekable();
 
@@ -85,4 +97,23 @@ pub fn validate_sysex_group_statuses<
     }
 
     Ok(())
+}
+
+/// Set the group of each packet of the message at the start of `words`: each packet, in
+/// packets of `stride` words, until one isn't of `ump_type`.
+#[cfg(any(feature = "sysex7", feature = "sysex8", feature = "flex-data"))]
+pub fn set_packet_groups<B: BufferMut>(
+    mut words: WordsMut<'_, B>,
+    stride: usize,
+    ump_type: crate::ux::u4,
+    group: crate::ux::u4,
+) {
+    use crate::detail::BitOps;
+    for index in 0..words.packet_count(stride) {
+        let packet = words.packet_mut(index, stride);
+        if packet[0].nibble(0) != ump_type {
+            return;
+        }
+        packet[0].set_nibble(1, group);
+    }
 }

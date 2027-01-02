@@ -1,5 +1,8 @@
 use crate::{
-    detail::sysex_ump::{self, Sysex7Layout},
+    detail::{
+        sysex_ump::{self, Sysex7Layout},
+        words::Words,
+    },
     error, sysex7,
 };
 
@@ -8,7 +11,7 @@ pub struct Packet(pub(crate) [u32; 2]);
 
 impl core::fmt::Debug for Packet {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::fmt::Result {
-        crate::detail::debug::fmt_units(fmt, "Packet", &self.0[..])
+        crate::detail::debug::fmt_units(fmt, "Packet", &self.0)
     }
 }
 
@@ -34,7 +37,9 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for Packet {
 
         status_from_data(data)?;
 
-        if sysex_ump::payload_octets::<Sysex7Layout>(&data[..2]).any(|octet| octet & 0x80 != 0) {
+        if sysex_ump::payload_octets::<Sysex7Layout, _>(Words::new(&&data[..2]))
+            .any(|octet| octet & 0x80 != 0)
+        {
             return Err(error::InvalidData(sysex7::ERR_INVALID_PAYLOAD_BYTE));
         }
 

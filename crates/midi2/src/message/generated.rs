@@ -24,7 +24,7 @@ pub enum UmpMessage<B: crate::buffer::Ump> {
     #[cfg(feature = "utility")]
     Utility(crate::utility::Utility<B>),
 }
-impl<B: crate::buffer::Ump> crate::traits::Data<B> for UmpMessage<B> {
+impl<B: crate::buffer::Ump + crate::buffer::Contiguous> crate::traits::Data<B> for UmpMessage<B> {
     fn data(&self) -> &[B::Unit] {
         match self {
             #[cfg(feature = "flex-data")]
@@ -47,7 +47,8 @@ impl<B: crate::buffer::Ump> crate::traits::Data<B> for UmpMessage<B> {
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for UmpMessage<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
         match self {
             #[cfg(feature = "flex-data")]
             UmpMessage::FlexData(m) => crate::Packets::packets(m),
@@ -68,7 +69,7 @@ impl<B: crate::buffer::Ump> crate::Packets for UmpMessage<B> {
         }
     }
 }
-impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::FromBuffer<A>>
+impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::CopyFrom<A>>
     crate::traits::RebufferFrom<UmpMessage<A>> for UmpMessage<B>
 {
     fn rebuffer_from(other: UmpMessage<A>) -> Self {
@@ -108,7 +109,7 @@ impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::FromBuffer<A>
         }
     }
 }
-impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::TryFromBuffer<A>>
+impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::TryCopyFrom<A>>
     crate::traits::TryRebufferFrom<UmpMessage<A>> for UmpMessage<B>
 {
     fn try_rebuffer_from(
@@ -171,7 +172,9 @@ pub enum BytesMessage<B: crate::buffer::Bytes> {
     feature = "sysex7",
     feature = "system-common"
 ))]
-impl<B: crate::buffer::Bytes> crate::traits::Data<B> for BytesMessage<B> {
+impl<B: crate::buffer::Bytes + crate::buffer::Contiguous> crate::traits::Data<B>
+    for BytesMessage<B>
+{
     fn data(&self) -> &[B::Unit] {
         match self {
             #[cfg(feature = "channel-voice1")]
@@ -188,7 +191,7 @@ impl<B: crate::buffer::Bytes> crate::traits::Data<B> for BytesMessage<B> {
     feature = "sysex7",
     feature = "system-common"
 ))]
-impl<A: crate::buffer::Bytes, B: crate::buffer::Bytes + crate::buffer::FromBuffer<A>>
+impl<A: crate::buffer::Bytes, B: crate::buffer::Bytes + crate::buffer::CopyFrom<A>>
     crate::traits::RebufferFrom<BytesMessage<A>> for BytesMessage<B>
 {
     fn rebuffer_from(other: BytesMessage<A>) -> Self {
@@ -213,7 +216,7 @@ impl<A: crate::buffer::Bytes, B: crate::buffer::Bytes + crate::buffer::FromBuffe
     feature = "sysex7",
     feature = "system-common"
 ))]
-impl<A: crate::buffer::Bytes, B: crate::buffer::Bytes + crate::buffer::TryFromBuffer<A>>
+impl<A: crate::buffer::Bytes, B: crate::buffer::Bytes + crate::buffer::TryCopyFrom<A>>
     crate::traits::TryRebufferFrom<BytesMessage<A>> for BytesMessage<B>
 {
     fn try_rebuffer_from(

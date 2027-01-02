@@ -9,7 +9,13 @@ struct Buffer(*const [u8]);
 
 impl midi2::buffer::Buffer for Buffer {
     type Unit = u8;
-    fn buffer(&self) -> &[Self::Unit] {
+    fn chunk_len(&self) -> usize {
+        self.0.len()
+    }
+    fn chunk_count(&self) -> usize {
+        1
+    }
+    fn chunk(&self, _index: usize) -> &[Self::Unit] {
         unsafe { &*self.0 }
     }
 }
@@ -23,8 +29,8 @@ impl midi2::buffer::BufferTryResize for Buffer {
     }
 }
 
-impl midi2::buffer::FromBuffer<&mut [u8]> for Buffer {
-    fn from_buffer(buffer: &mut [u8]) -> Self {
+impl midi2::buffer::CopyFrom<&mut [u8]> for Buffer {
+    fn copy_from(buffer: &mut [u8]) -> Self {
         let ptr: *const u8 = buffer.as_ptr();
         let len = buffer.len();
         Buffer(core::ptr::slice_from_raw_parts(ptr, len))

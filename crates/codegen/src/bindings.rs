@@ -317,7 +317,7 @@ fn flex_text_properties(message: &Message) -> Vec<Property> {
         text,
         quote! { crate::flex_data::text::TextWriteStrProperty },
         quote! { crate::flex_data::text::TextReadBytesProperty },
-        quote! { crate::flex_data::text::TextBytesIterator<'_> },
+        quote! { crate::flex_data::text::TextBytesIterator<'_, B> },
         quote! { crate::flex_data::text::TextReadStringProperty },
     ));
     properties
@@ -341,14 +341,14 @@ fn ump_stream_text_properties(message: &Message) -> Vec<Property> {
             "name",
             quote! { crate::ump_stream::TextWriteStrProperty<0> },
             quote! { crate::ump_stream::TextReadBytesProperty },
-            quote! { crate::ump_stream::TextBytesIterator<'_> },
+            quote! { crate::ump_stream::TextBytesIterator<'_, B> },
             quote! { crate::ump_stream::TextReadStringProperty },
         ),
         "product_instance_id" => text_properties(
             "id",
             quote! { crate::ump_stream::TextWriteStrProperty<0> },
             quote! { crate::ump_stream::TextReadBytesProperty },
-            quote! { crate::ump_stream::TextBytesIterator<'_> },
+            quote! { crate::ump_stream::TextBytesIterator<'_, B> },
             quote! { crate::ump_stream::TextReadStringProperty },
         ),
         "function_block_name" => {
@@ -361,7 +361,7 @@ fn ump_stream_text_properties(message: &Message) -> Vec<Property> {
                 "name",
                 quote! { crate::ump_stream::TextWriteStrProperty<1> },
                 quote! { crate::ump_stream::function_block_name::TextReadBytesProperty },
-                quote! { crate::ump_stream::TextBytesIterator<'_> },
+                quote! { crate::ump_stream::TextBytesIterator<'_, B> },
                 quote! { crate::ump_stream::function_block_name::TextReadStringProperty },
             )
         }

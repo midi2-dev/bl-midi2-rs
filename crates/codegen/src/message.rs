@@ -28,7 +28,7 @@ pub fn generate(def: &MessageDef) -> TokenStream {
     tokens.extend(accessors(def));
     tokens.extend(data_impl(def));
     tokens.extend(min_size_impl(def));
-    tokens.extend(try_from_slice_impl(def));
+    tokens.extend(try_from_impls(def));
     tokens.extend(rebuffer_impls(def));
     tokens.extend(constructors(def));
     if def.fixed_size {
@@ -160,10 +160,10 @@ fn data_impl(def: &MessageDef) -> TokenStream {
     let ident = &def.ident;
     let constraint = constraint(def);
     quote! {
-        impl<B: #constraint> crate::traits::Data<B> for #ident<B> {
+        impl<B: #constraint + crate::buffer::Contiguous> crate::traits::Data<B> for #ident<B> {
             fn data(&self) -> &[B::Unit] {
                 use crate::traits::Size;
-                &self.0.buffer()[..self.size()]
+                &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
             }
         }
     }
@@ -193,29 +193,61 @@ fn min_size_impl(def: &MessageDef) -> TokenStream {
     }
 }
 
-fn try_from_slice_impl(def: &MessageDef) -> TokenStream {
+/// `try_from_buffer`, which wraps any buffer holding a valid message, and the
+/// `TryFrom` impls built on it: from a slice, and from the chunked UMP buffers.
+fn try_from_impls(def: &MessageDef) -> TokenStream {
     let ident = &def.ident;
+    let constraint = constraint(def);
     let (unit, generic) = unit(def);
-    let buffer = quote! { &[#unit] };
     let validations = def.properties.iter().filter(|p| !p.writeonly).map(|p| {
         let meta_type = &p.meta_type;
         let std_only = p.std_only_attribute();
         quote! {
             #std_only
-            crate::detail::property::validate::<#meta_type, #buffer>(&buffer)?;
+            crate::detail::property::validate::<#meta_type, B>(&buffer)?;
         }
     });
+    let try_from = |generics: TokenStream, buffer: TokenStream| {
+        quote! {
+            impl<#generics> core::convert::TryFrom<#buffer> for #ident<#buffer> {
+                type Error = crate::error::InvalidData;
+                fn try_from(buffer: #buffer) -> core::result::Result<Self, Self::Error> {
+                    Self::try_from_buffer(buffer)
+                }
+            }
+        }
+    };
+    let from_slice = try_from(quote! { 'a, #generic }, quote! { &'a [#unit] });
+    let from_chunks = try_from(quote! { 'a, 'b }, quote! { &'a [&'b [u32]] });
+    let from_chunks_mut = try_from(quote! { 'a, 'b }, quote! { &'a mut [&'b mut [u32]] });
     quote! {
-        impl<'a, #generic> core::convert::TryFrom<&'a [#unit]> for #ident<&'a [#unit]> {
-            type Error = crate::error::InvalidData;
-            fn try_from(buffer: &'a [#unit]) -> core::result::Result<Self, Self::Error> {
-                if buffer.len() < <Self as crate::traits::MinSize<&[#unit]>>::MIN_SIZE {
+        impl<B: #constraint> #ident<B> {
+            /// Wrap `buffer`, if it holds a valid message.
+            ///
+            /// `buffer` can be of any buffer type, contiguous or chunked: see the
+            /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+            /// chunked buffers call this.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+            /// in length or split a packet, if it's too short, or if its data isn't a valid
+            /// message.
+            pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+                let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+                // NOTE: the minimum size of a UMP message is one packet.
+                crate::detail::units::validate_chunks(&buffer, min_size)?;
+                if crate::detail::units::len(&buffer) < min_size {
                     return Err(crate::error::InvalidData("Slice is too short"));
                 }
                 #(#validations)*
                 Ok(#ident(buffer))
             }
         }
+
+        #from_slice
+        #from_chunks
+        #from_chunks_mut
     }
 }
 
@@ -239,29 +271,28 @@ fn rebuffer_generics(def: &MessageDef, from_trait: TokenStream) -> TokenStream {
 fn rebuffer_impls(def: &MessageDef) -> TokenStream {
     let ident = &def.ident;
     let constraint = constraint(def);
-    let from_generics = rebuffer_generics(def, quote! { FromBuffer });
-    let try_from_generics = rebuffer_generics(def, quote! { TryFromBuffer });
+    let from_generics = rebuffer_generics(def, quote! { CopyFrom });
+    let try_from_generics = rebuffer_generics(def, quote! { TryCopyFrom });
     let array = quote! { [<A as crate::buffer::Buffer>::Unit; SIZE] };
     quote! {
         impl #from_generics crate::traits::RebufferFrom<#ident<A>> for #ident<B> {
             fn rebuffer_from(other: #ident<A>) -> Self {
-                #ident(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+                #ident(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
             }
         }
 
         impl #try_from_generics crate::traits::TryRebufferFrom<#ident<A>> for #ident<B> {
             fn try_rebuffer_from(other: #ident<A>) -> core::result::Result<Self, crate::error::BufferOverflow> {
-                Ok(#ident(<B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?))
+                Ok(#ident(<B as crate::buffer::TryCopyFrom<A>>::try_copy_from(other.0)?))
             }
         }
 
         impl<const SIZE: usize, A: #constraint> crate::traits::ArrayRebufferFrom<#ident<A>> for #ident<#array> {
             fn array_rebuffer_from(other: #ident<A>) -> Self {
-                use crate::traits::Data;
                 let _valid = <Self as crate::traits::ArraySizeValid<SIZE, #array>>::VALID;
                 let mut buffer = <#array as crate::buffer::BufferDefault>::default();
-                let message_size = other.data().len();
-                buffer[..message_size].copy_from_slice(other.data());
+                let message_size = crate::traits::Size::size(&other);
+                crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
                 #ident(buffer)
             }
         }
@@ -294,10 +325,7 @@ fn constructors(def: &MessageDef) -> TokenStream {
     let array = quote! { [#unit; SIZE] };
     let initialise_array = initialise(def, &array);
     let zero_min_size = quote! {
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(buffer_ref_mut, <Self as crate::traits::MinSize<B>>::MIN_SIZE);
     };
     quote! {
         impl<B: #constraint + crate::buffer::BufferMut + crate::buffer::BufferDefault + crate::buffer::BufferResize> #ident<B> {
@@ -314,7 +342,12 @@ fn constructors(def: &MessageDef) -> TokenStream {
         impl<B: #constraint + crate::buffer::BufferMut + crate::buffer::BufferResize> #ident<B> {
             /// Create a new message backed by the provided resizable buffer.
             /// The provided buffer will be zeroed at initialization.
+            ///
+            /// # Panics
+            ///
+            /// Panics if the buffer's chunks differ in length or would split a packet.
             pub fn new_with_buffer(mut buffer: B) -> #ident<B> {
+                crate::detail::units::assert_valid_chunks(&buffer, <Self as crate::traits::MinSize<B>>::MIN_SIZE);
                 let buffer_ref_mut = &mut buffer;
                 buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
                 #zero_min_size
@@ -326,7 +359,17 @@ fn constructors(def: &MessageDef) -> TokenStream {
         impl<B: #constraint + crate::buffer::BufferMut + crate::buffer::BufferTryResize> #ident<B> {
             /// Create a new message backed by the provided buffer.
             /// The provided buffer will be zeroed at initialization.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+            /// hold the message.
+            ///
+            /// # Panics
+            ///
+            /// Panics if the buffer's chunks differ in length or would split a packet.
             pub fn try_new_with_buffer(mut buffer: B) -> Result<#ident<B>, crate::error::BufferOverflow> {
+                crate::detail::units::assert_valid_chunks(&buffer, <Self as crate::traits::MinSize<B>>::MIN_SIZE);
                 let buffer_ref_mut = &mut buffer;
                 buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
                 #zero_min_size
@@ -517,10 +560,13 @@ fn packets_impl(def: &MessageDef) -> TokenStream {
     let ident = &def.ident;
     quote! {
         impl<B: crate::buffer::Ump> crate::Packets for #ident<B> {
-            fn packets(&self) -> crate::PacketsIterator<'_> {
-                use crate::traits::Data;
+            type Buffer = B;
+            fn packets(&self) -> crate::PacketsIterator<'_, B> {
+                let size = crate::traits::Size::size(self);
                 crate::PacketsIterator(
-                    self.data().chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+                    crate::detail::words::Words::new(&self.0)
+                        .prefix(size)
+                        .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
                 )
             }
         }
@@ -535,7 +581,7 @@ fn debug_impl(def: &MessageDef) -> TokenStream {
     quote! {
         impl<B: #constraint> core::fmt::Debug for #ident<B> {
             fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-                crate::detail::debug::fmt_units(fmt, #name, crate::buffer::Buffer::buffer(&self.0))
+                crate::detail::debug::fmt_units(fmt, #name, &self.0)
             }
         }
     }

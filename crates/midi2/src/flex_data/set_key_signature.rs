@@ -28,7 +28,7 @@ impl<'a, B: crate::buffer::Ump> crate::detail::property::ReadProperty<'a, B>
 {
     fn read(buffer: &'a B) -> Self::Type {
         use SharpsFlats::*;
-        match u8::from(buffer.buffer()[1].nibble(0)) {
+        match u8::from(crate::detail::words::Words::new(buffer).get(1).nibble(0)) {
             v @ 0x0..=0x7 => Sharps(u3::new(v)),
             v @ 0x9..=0xF => Flats(u3::new(!(v - 1) & 0b0111)),
             0x8 => NonStandard,
@@ -44,15 +44,17 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> crate::detail::property::
     for SharpsFlatsProperty
 {
     fn write(buffer: &mut B, v: Self::Type) {
-        buffer.buffer_mut()[1].set_nibble(
-            0,
-            match v {
-                SharpsFlats::Sharps(v) => u4::from(v),
-                // NOTE: a 4-bit two's complement negation, so `Flats(0)` encodes as 0.
-                SharpsFlats::Flats(v) => u4::new(16_u8.wrapping_sub(u8::from(v)) & 0b0000_1111),
-                SharpsFlats::NonStandard => u4::new(0x8),
-            },
-        );
+        crate::detail::words::WordsMut::new(buffer)
+            .get_mut(1)
+            .set_nibble(
+                0,
+                match v {
+                    SharpsFlats::Sharps(v) => u4::from(v),
+                    // NOTE: a 4-bit two's complement negation, so `Flats(0)` encodes as 0.
+                    SharpsFlats::Flats(v) => u4::new(16_u8.wrapping_sub(u8::from(v)) & 0b0000_1111),
+                    SharpsFlats::NonStandard => u4::new(0x8),
+                },
+            );
     }
     fn validate(_: &Self::Type) -> Result<(), crate::error::InvalidData> {
         Ok(())

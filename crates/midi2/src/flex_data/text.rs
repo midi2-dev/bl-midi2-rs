@@ -1,6 +1,9 @@
 use crate::{
     buffer::{BufferMut, Ump},
-    detail::property::{Property, ReadProperty, ResizeProperty, WriteProperty},
+    detail::{
+        property::{Property, ReadProperty, ResizeProperty, WriteProperty},
+        words::{Words, WordsMut},
+    },
     flex_data,
 };
 
@@ -14,11 +17,13 @@ impl<B: Ump + BufferMut> WriteProperty<B> for TextWriteStrProperty<'_> {
     fn write(buffer: &mut B, text: Self::Type) {
         use crate::detail::BitOps;
 
+        let mut words = WordsMut::new(buffer);
         let mut packet_index = 0;
         let mut byte_index = 0;
 
         for b in text.as_bytes() {
-            buffer.buffer_mut()[packet_index * 4 + 1 + byte_index / 4]
+            words
+                .get_mut(packet_index * 4 + 1 + byte_index / 4)
                 .set_octet(byte_index % 4, *b);
 
             if byte_index == 11 {
@@ -45,8 +50,8 @@ impl<B: Ump + BufferMut> ResizeProperty<B> for TextWriteStrProperty<'_> {
     {
         let buffer_size = ump_buffer_size_for_str(value);
         buffer.resize(buffer_size);
-        flex_data::clear_payload(buffer.buffer_mut());
-        grow_buffer(buffer.buffer_mut(), buffer_size);
+        flex_data::clear_payload(WordsMut::new(buffer));
+        grow_buffer(WordsMut::new(buffer), buffer_size);
     }
 
     fn try_resize(buffer: &mut B, value: &Self::Type) -> Result<(), crate::error::BufferOverflow>
@@ -55,8 +60,8 @@ impl<B: Ump + BufferMut> ResizeProperty<B> for TextWriteStrProperty<'_> {
     {
         let buffer_size = ump_buffer_size_for_str(value);
         buffer.try_resize(buffer_size)?;
-        flex_data::clear_payload(buffer.buffer_mut());
-        grow_buffer(buffer.buffer_mut(), buffer_size);
+        flex_data::clear_payload(WordsMut::new(buffer));
+        grow_buffer(WordsMut::new(buffer), buffer_size);
         Ok(())
     }
 }
@@ -74,29 +79,22 @@ fn ump_buffer_size_for_str(s: &str) -> usize {
     }
 }
 
-fn grow_buffer(mut buffer: &mut [u32], size: usize) {
+fn grow_buffer<B: BufferMut>(mut words: WordsMut<'_, B>, size: usize) {
     use crate::detail::BitOps;
     use crate::ux::{u2, u4};
 
     debug_assert!(size.is_multiple_of(4));
     debug_assert!(size != 0);
 
-    let group = buffer[0].nibble(1);
-    let channel = flex_data::optional_channel_from_slice(buffer);
-    let bank = flex_data::bank_from_buffer(buffer);
-    let status = flex_data::status_from_buffer(buffer);
+    let first = words.packet(0, 4);
+    let group = first[0].nibble(1);
+    let channel = flex_data::optional_channel_from_slice(first);
+    let bank = flex_data::bank_from_buffer(first);
+    let status = flex_data::status_from_buffer(first);
     let number_of_packets = size / 4;
 
-    for (i, packet) in buffer
-        .buffer_mut()
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .enumerate()
-    {
-        if i == number_of_packets {
-            break;
-        }
+    for i in 0..number_of_packets.min(words.packet_count(4)) {
+        let packet = words.packet_mut(i, 4);
 
         // set the format field
         if i == 0 {
@@ -120,13 +118,13 @@ fn grow_buffer(mut buffer: &mut [u32], size: usize) {
     }
 }
 
-pub struct TextBytesIterator<'a> {
-    buffer: &'a [u32],
+pub struct TextBytesIterator<'a, B> {
+    buffer: Words<'a, B>,
     packet_index: usize,
     byte_index: usize,
 }
 
-impl core::iter::Iterator for TextBytesIterator<'_> {
+impl<B: Ump> core::iter::Iterator for TextBytesIterator<'_, B> {
     type Item = u8;
     fn next(&mut self) -> Option<Self::Item> {
         while !self.finished() && self.value() == 0 {
@@ -145,9 +143,9 @@ impl core::iter::Iterator for TextBytesIterator<'_> {
     }
 }
 
-impl core::iter::FusedIterator for TextBytesIterator<'_> {}
+impl<B: Ump> core::iter::FusedIterator for TextBytesIterator<'_, B> {}
 
-impl TextBytesIterator<'_> {
+impl<B: Ump> TextBytesIterator<'_, B> {
     fn finished(&self) -> bool {
         self.packet_index == self.buffer.len() / 4 - 1 && self.byte_index == 11
     }
@@ -163,20 +161,20 @@ impl TextBytesIterator<'_> {
         use crate::detail::BitOps;
         let buffer_index = self.packet_index * 4 + 1 + self.byte_index / 4;
         let byte_index = self.byte_index % 4;
-        self.buffer[buffer_index].octet(byte_index)
+        self.buffer.get(buffer_index).octet(byte_index)
     }
 }
 
 pub struct TextReadBytesProperty<'a>(core::marker::PhantomData<&'a u8>);
 
-impl<'a, B: Ump> Property<B> for TextReadBytesProperty<'a> {
-    type Type = TextBytesIterator<'a>;
+impl<'a, B: 'a + Ump> Property<B> for TextReadBytesProperty<'a> {
+    type Type = TextBytesIterator<'a, B>;
 }
 
 impl<'a, B: 'a + Ump> ReadProperty<'a, B> for TextReadBytesProperty<'a> {
     fn read(buffer: &'a B) -> <Self as Property<B>>::Type {
         TextBytesIterator {
-            buffer: buffer.buffer(),
+            buffer: Words::new(buffer),
             packet_index: 0,
             byte_index: 0,
         }

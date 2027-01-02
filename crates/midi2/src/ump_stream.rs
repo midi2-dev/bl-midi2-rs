@@ -1,6 +1,9 @@
 use crate::{
-    buffer::{BufferMut, Ump},
-    detail::property,
+    buffer::{Buffer, BufferMut, Ump},
+    detail::{
+        property,
+        words::{Words, WordsMut},
+    },
 };
 
 mod device_identity;
@@ -36,11 +39,8 @@ impl<const STATUS: u16, B: Ump> property::Property<B> for StatusProperty<STATUS>
 impl<'a, const STATUS: u16, B: Ump> property::ReadProperty<'a, B> for StatusProperty<STATUS> {
     fn read(_buffer: &'a B) -> Self::Type {}
     fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        if buffer
-            .buffer()
-            .as_chunks::<4>()
-            .0
-            .iter()
+        if Words::new(buffer)
+            .packets(4)
             .all(|packet| status_from_buffer(packet) == STATUS)
         {
             Ok(())
@@ -55,7 +55,9 @@ impl<const STATUS: u16, B: Ump + BufferMut> property::WriteProperty<B> for Statu
         Ok(())
     }
     fn write(buffer: &mut B, _v: Self::Type) {
-        for packet in buffer.buffer_mut().as_chunks_mut::<4>().0 {
+        let mut words = WordsMut::new(buffer);
+        for index in 0..words.packet_count(4) {
+            let packet = words.packet_mut(index, 4);
             packet[0] &= !0x03FF_0000;
             packet[0] |= (STATUS as u32) << 16;
         }
@@ -77,7 +79,7 @@ impl<'a, B: Ump> property::ReadProperty<'a, B> for ConsistentFormatsProperty {
         use crate::detail::BitOps;
 
         validate_sysex_group_statuses(
-            buffer.buffer(),
+            Words::new(buffer),
             |p| u8::from(p[0].crumb(2)) == COMPLETE_FORMAT,
             |p| u8::from(p[0].crumb(2)) == START_FORMAT,
             |p| u8::from(p[0].crumb(2)) == CONTINUE_FORMAT,
@@ -91,7 +93,7 @@ impl<'a, B: Ump> property::ReadProperty<'a, B> for ConsistentFormatsProperty {
 impl<B: Ump + BufferMut> property::WriteProperty<B> for ConsistentFormatsProperty {
     fn default() -> Self::Type {}
     fn write(buffer: &mut B, _v: Self::Type) {
-        set_format_fields(buffer.buffer_mut())
+        set_format_fields(WordsMut::new(buffer))
     }
     fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
         Ok(())
@@ -110,11 +112,13 @@ impl<const OFFSET: usize, B: Ump + BufferMut> property::WriteProperty<B>
     fn write(buffer: &mut B, text: Self::Type) {
         use crate::detail::BitOps;
 
+        let mut words = WordsMut::new(buffer);
         let mut packet_index = 0;
         let mut byte_index = 0;
 
         for b in text.as_bytes() {
-            buffer.buffer_mut()[packet_index * 4 + (byte_index + 2 + OFFSET) / 4]
+            words
+                .get_mut(packet_index * 4 + (byte_index + 2 + OFFSET) / 4)
                 .set_octet((byte_index + 2 + OFFSET) % 4, *b);
 
             if byte_index == 13 - OFFSET {
@@ -143,10 +147,10 @@ impl<const OFFSET: usize, B: Ump + BufferMut> property::ResizeProperty<B>
     {
         let buffer_size = required_buffer_size_for_str::<OFFSET>(value);
         buffer.resize(buffer_size);
-        clear_payload::<OFFSET>(buffer.buffer_mut());
+        clear_payload::<OFFSET, _>(WordsMut::new(buffer));
 
-        write_message_header_data(buffer.buffer_mut(), buffer_size);
-        set_format_fields(buffer.buffer_mut());
+        write_message_header_data(WordsMut::new(buffer), buffer_size);
+        set_format_fields(WordsMut::new(buffer));
     }
 
     fn try_resize(buffer: &mut B, value: &Self::Type) -> Result<(), crate::error::BufferOverflow>
@@ -155,23 +159,23 @@ impl<const OFFSET: usize, B: Ump + BufferMut> property::ResizeProperty<B>
     {
         let buffer_size = required_buffer_size_for_str::<OFFSET>(value);
         buffer.try_resize(buffer_size)?;
-        clear_payload::<OFFSET>(buffer.buffer_mut());
+        clear_payload::<OFFSET, _>(WordsMut::new(buffer));
 
-        write_message_header_data(buffer.buffer_mut(), buffer_size);
-        set_format_fields(buffer.buffer_mut());
+        write_message_header_data(WordsMut::new(buffer), buffer_size);
+        set_format_fields(WordsMut::new(buffer));
 
         Ok(())
     }
 }
 
-pub struct TextBytesIterator<'a> {
-    buffer: &'a [u32],
+pub struct TextBytesIterator<'a, B> {
+    buffer: Words<'a, B>,
     packet_index: usize,
     byte_index: usize,
     offset: usize,
 }
 
-impl core::iter::Iterator for TextBytesIterator<'_> {
+impl<B: Ump> core::iter::Iterator for TextBytesIterator<'_, B> {
     type Item = u8;
     fn next(&mut self) -> Option<Self::Item> {
         while !self.finished() && self.value() == 0 {
@@ -190,9 +194,9 @@ impl core::iter::Iterator for TextBytesIterator<'_> {
     }
 }
 
-impl core::iter::FusedIterator for TextBytesIterator<'_> {}
+impl<B: Ump> core::iter::FusedIterator for TextBytesIterator<'_, B> {}
 
-impl TextBytesIterator<'_> {
+impl<B: Ump> TextBytesIterator<'_, B> {
     fn finished(&self) -> bool {
         self.buffer.len() / 4 <= self.packet_index
     }
@@ -208,20 +212,20 @@ impl TextBytesIterator<'_> {
         use crate::detail::BitOps;
         let buffer_index = self.packet_index * 4 + (self.byte_index + 2 + self.offset) / 4;
         let byte_index = (self.byte_index + 2 + self.offset) % 4;
-        self.buffer[buffer_index].octet(byte_index)
+        self.buffer.get(buffer_index).octet(byte_index)
     }
 }
 
 struct TextReadBytesProperty<'a>(core::marker::PhantomData<&'a u8>);
 
-impl<'a, B: Ump> property::Property<B> for TextReadBytesProperty<'a> {
-    type Type = TextBytesIterator<'a>;
+impl<'a, B: 'a + Ump> property::Property<B> for TextReadBytesProperty<'a> {
+    type Type = TextBytesIterator<'a, B>;
 }
 
 impl<'a, B: 'a + Ump> property::ReadProperty<'a, B> for TextReadBytesProperty<'a> {
     fn read(buffer: &'a B) -> <Self as property::Property<B>>::Type {
         TextBytesIterator {
-            buffer: buffer.buffer(),
+            buffer: Words::new(buffer),
             packet_index: 0,
             byte_index: 0,
             offset: 0,
@@ -255,49 +259,50 @@ impl<'a, B: Ump> property::ReadProperty<'a, B> for TextReadStringProperty {
     }
 }
 
-fn set_format_fields(buffer: &mut [u32]) {
+/// Set the format field of each packet of the message at the start of `words`.
+///
+/// # Panics
+///
+/// Panics if the first packet isn't a UMP stream packet.
+fn set_format_fields<B: BufferMut>(mut words: WordsMut<'_, B>) {
     use crate::detail::BitOps;
     use crate::ux::u2;
 
-    let mut packets = buffer
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-        .peekable();
-
-    let Some(first) = packets.next() else {
-        panic!("Can't be called with empty buffer");
-    };
-
-    if packets.peek().is_some() {
-        first[0].set_crumb(2, u2::new(START_FORMAT));
-    } else {
-        first[0].set_crumb(2, u2::new(COMPLETE_FORMAT));
-    }
-
-    while let Some(packet) = packets.next() {
-        if packets.peek().is_some() {
-            packet[0].set_crumb(2, u2::new(CONTINUE_FORMAT));
-        } else {
-            packet[0].set_crumb(2, u2::new(END_FORMAT));
-        }
+    let count = message_packet_count(words.as_words());
+    assert!(count > 0, "Can't be called with empty buffer");
+    for index in 0..count {
+        let format = match (index, count) {
+            (_, 1) => COMPLETE_FORMAT,
+            (0, _) => START_FORMAT,
+            (i, n) if i + 1 == n => END_FORMAT,
+            _ => CONTINUE_FORMAT,
+        };
+        words.packet_mut(index, 4)[0].set_crumb(2, u2::new(format));
     }
 }
 
-fn clear_payload<const OFFSET: usize>(buffer: &mut [u32]) {
+/// The number of UMP stream packets at the start of `words`.
+fn message_packet_count<B: Buffer>(words: Words<'_, B>) -> usize {
+    use crate::detail::BitOps;
+    words
+        .packets(4)
+        .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
+        .count()
+}
+
+/// Zero the text bytes of every packet in `words`.
+fn clear_payload<const OFFSET: usize, B: BufferMut>(mut words: WordsMut<'_, B>) {
+    use crate::detail::BitOps;
     debug_assert!(OFFSET < 2);
-    for packet in buffer.as_chunks_mut::<4>().0 {
-        use crate::detail::BitOps;
+    for index in 0..words.packet_count(4) {
+        let packet = words.packet_mut(index, 4);
         if OFFSET < 1 {
             packet[0].set_octet(2, 0);
         }
         if OFFSET < 2 {
             packet[0].set_octet(3, 0);
         }
-        packet[1] = 0x0;
-        packet[2] = 0x0;
-        packet[3] = 0x0;
+        packet[1..].fill(0x0);
     }
 }
 
@@ -315,31 +320,32 @@ fn required_buffer_size_for_str<const OFFSET: usize>(s: &str) -> usize {
     }
 }
 
-fn write_message_header_data(buffer: &mut [u32], size: usize) {
+/// Write the header of each packet of a message of `size` words, and clear the first word
+/// of each packet after it.
+fn write_message_header_data<B: BufferMut>(mut words: WordsMut<'_, B>, size: usize) {
     use crate::detail::BitOps;
     use crate::ux::u4;
 
-    let status = status_from_buffer(buffer);
+    let status = status_from_buffer(words.packet(0, 4));
+    let message_packets = size / 4;
 
-    for packet in buffer[..size].as_chunks_mut::<4>().0 {
+    for index in 0..message_packets {
+        let packet = words.packet_mut(index, 4);
         packet[0].set_nibble(0, u4::new(UMP_MESSAGE_TYPE));
         packet[0] &= !0x03FF_0000;
         packet[0] |= (status as u32) << 16;
     }
 
-    for packet in buffer[size..].as_chunks_mut::<4>().0 {
-        packet[0] = 0x0;
+    for index in message_packets..words.packet_count(4) {
+        words.packet_mut(index, 4)[0] = 0x0;
     }
 }
 
 fn message_size<B: crate::buffer::Ump>(buffer: &B) -> usize {
     use crate::detail::BitOps;
 
-    buffer
-        .buffer()
-        .as_chunks::<4>()
-        .0
-        .iter()
+    Words::new(buffer)
+        .packets(4)
         .position(|p| {
             let format: u8 = p[0].crumb(2).into();
             format == COMPLETE_FORMAT || format == END_FORMAT

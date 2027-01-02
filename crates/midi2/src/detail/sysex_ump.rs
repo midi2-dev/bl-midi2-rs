@@ -11,7 +11,14 @@
 
 #[cfg(feature = "sysex7")]
 use crate::ux::u7;
-use crate::{detail::BitOps, ux::u4};
+use crate::{
+    buffer::{Buffer, BufferMut},
+    detail::{
+        words::{self, Words, WordsMut},
+        BitOps,
+    },
+    ux::u4,
+};
 
 /// How a sysex message's payload is laid out in its packets.
 pub trait Layout {
@@ -121,20 +128,25 @@ fn write_octet<L: Layout>(packet: &mut [u32], index: usize, value: u8) {
 }
 
 /// The packets of `words`.
-fn packets<L: Layout>(words: &[u32]) -> core::slice::ChunksExact<'_, u32> {
-    words.chunks_exact(L::PACKET_WORDS)
+fn packets<L: Layout, B: Buffer>(words: Words<'_, B>) -> words::Packets<'_, B> {
+    words.packets(L::PACKET_WORDS)
+}
+
+/// Packet `index` of `words`.
+fn packet<L: Layout, B: Buffer>(words: Words<'_, B>, index: usize) -> &[u32] {
+    words.packet(index, L::PACKET_WORDS)
 }
 
 /// The total payload bytes in the packets of `words`.
-pub fn payload_len<L: Layout>(words: &[u32]) -> usize {
-    packets::<L>(words).map(packet_payload_len::<L>).sum()
+pub fn payload_len<L: Layout, B: Buffer>(words: Words<'_, B>) -> usize {
+    packets::<L, _>(words).map(packet_payload_len::<L>).sum()
 }
 
 /// The raw octets of the payload bytes in the packets of `words`, before they are read as
 /// the layout's bytes.
 #[cfg(feature = "sysex7")]
-pub fn payload_octets<L: Layout>(words: &[u32]) -> impl Iterator<Item = u8> + '_ {
-    packets::<L>(words).flat_map(|packet| {
+pub fn payload_octets<L: Layout, B: Buffer>(words: Words<'_, B>) -> impl Iterator<Item = u8> + '_ {
+    packets::<L, _>(words).flat_map(|packet| {
         (0..packet_payload_len::<L>(packet)).map(move |index| read_octet::<L>(packet, index))
     })
 }
@@ -150,8 +162,8 @@ pub fn payload_capacity<L: Layout>(words: usize) -> usize {
 }
 
 /// Whether every packet of the message in `words`, but the last, carries a full payload.
-pub fn is_compact<L: Layout>(words: &[u32]) -> bool {
-    let mut packets = packets::<L>(words);
+pub fn is_compact<L: Layout, B: Buffer>(words: Words<'_, B>) -> bool {
+    let mut packets = packets::<L, _>(words);
     packets.next_back();
     packets.all(|packet| packet_payload_len::<L>(packet) == L::MAX_PAYLOAD)
 }
@@ -160,39 +172,44 @@ pub fn is_compact<L: Layout>(words: &[u32]) -> bool {
 /// format the packets it now takes.
 ///
 /// Packets after those are left as they were: they are past the end of the message.
-pub fn compact<L: Layout>(words: &mut [u32]) {
+pub fn compact<L: Layout, B: BufferMut>(mut words: WordsMut<'_, B>) {
     let mut len = 0;
-    for packet in 0..words.len() / L::PACKET_WORDS {
-        let packet_start = packet * L::PACKET_WORDS;
-        for index in 0..packet_payload_len::<L>(&words[packet_start..]) {
+    for packet in 0..words.packet_count(L::PACKET_WORDS) {
+        for index in 0..packet_payload_len::<L>(words.packet(packet, L::PACKET_WORDS)) {
             // NOTE: the compact position of byte `len` is never after the byte being read,
             // so this never overwrites a byte still to be read.
-            let octet = read_octet::<L>(&words[packet_start..], index);
-            write_compact_octet::<L>(words, len, octet);
+            let octet = read_octet::<L>(words.packet(packet, L::PACKET_WORDS), index);
+            write_compact_octet::<L, _>(&mut words, len, octet);
             len += 1;
         }
     }
-    format_packets::<L>(&mut words[..words_for_payload::<L>(len)], len);
-    debug_assert!(is_compact::<L>(&words[..words_for_payload::<L>(len)]));
+    let message_words = words_for_payload::<L>(len);
+    format_packets::<L, _>(words.reborrow().prefix(message_words), len);
+    debug_assert!(is_compact::<L, _>(words.as_words().prefix(message_words)));
 }
 
 /// Payload byte `index` of the compact message in `words`.
-pub fn compact_byte<L: Layout>(words: &[u32], index: usize) -> L::Byte {
-    let packet_start = index / L::MAX_PAYLOAD * L::PACKET_WORDS;
-    L::from_octet(read_octet::<L>(
-        &words[packet_start..],
-        index % L::MAX_PAYLOAD,
-    ))
+pub fn compact_byte<L: Layout, B: Buffer>(words: Words<'_, B>, index: usize) -> L::Byte {
+    let packet = packet::<L, _>(words, index / L::MAX_PAYLOAD);
+    L::from_octet(read_octet::<L>(packet, index % L::MAX_PAYLOAD))
 }
 
 /// Overwrite payload byte `index` of the compact message in `words`.
-pub fn write_compact_byte<L: Layout>(words: &mut [u32], index: usize, byte: L::Byte) {
-    write_compact_octet::<L>(words, index, L::into_octet(byte));
+pub fn write_compact_byte<L: Layout, B: BufferMut>(
+    words: &mut WordsMut<'_, B>,
+    index: usize,
+    byte: L::Byte,
+) {
+    write_compact_octet::<L, _>(words, index, L::into_octet(byte));
 }
 
-fn write_compact_octet<L: Layout>(words: &mut [u32], index: usize, octet: u8) {
-    let packet_start = index / L::MAX_PAYLOAD * L::PACKET_WORDS;
-    write_octet::<L>(&mut words[packet_start..], index % L::MAX_PAYLOAD, octet);
+fn write_compact_octet<L: Layout, B: BufferMut>(
+    words: &mut WordsMut<'_, B>,
+    index: usize,
+    octet: u8,
+) {
+    let packet = words.packet_mut(index / L::MAX_PAYLOAD, L::PACKET_WORDS);
+    write_octet::<L>(packet, index % L::MAX_PAYLOAD, octet);
 }
 
 /// Overwrite payload byte `index` of the message in `words`, compact or not.
@@ -200,8 +217,13 @@ fn write_compact_octet<L: Layout>(words: &mut [u32], index: usize, octet: u8) {
 /// # Panics
 ///
 /// Panics if the message has no byte `index`.
-pub fn set_byte<L: Layout>(words: &mut [u32], mut index: usize, byte: L::Byte) {
-    for packet in words.chunks_exact_mut(L::PACKET_WORDS) {
+pub fn set_byte<L: Layout, B: BufferMut>(
+    mut words: WordsMut<'_, B>,
+    mut index: usize,
+    byte: L::Byte,
+) {
+    for packet in 0..words.packet_count(L::PACKET_WORDS) {
+        let packet = words.packet_mut(packet, L::PACKET_WORDS);
         let len = packet_payload_len::<L>(packet);
         if index < len {
             write_octet::<L>(packet, index, L::into_octet(byte));
@@ -217,22 +239,22 @@ pub fn set_byte<L: Layout>(words: &mut [u32], mut index: usize, byte: L::Byte) {
 ///
 /// If the resize failed, the packets are formatted to fill the whole buffer instead, and the
 /// error carries the payload size that fits.
-pub fn fit_payload<L: Layout>(
-    words: &mut [u32],
+pub fn fit_payload<L: Layout, B: BufferMut>(
+    words: WordsMut<'_, B>,
     payload_len: usize,
     resized: Result<(), crate::error::BufferOverflow>,
 ) -> Result<(), crate::traits::SysexTryResizeError> {
     match resized {
         Ok(()) => {
-            format_packets::<L>(
-                &mut words[..words_for_payload::<L>(payload_len)],
+            format_packets::<L, _>(
+                words.prefix(words_for_payload::<L>(payload_len)),
                 payload_len,
             );
             Ok(())
         }
         Err(_) => {
             let capacity = payload_capacity::<L>(words.len());
-            format_packets::<L>(&mut words[..words_for_payload::<L>(capacity)], capacity);
+            format_packets::<L, _>(words.prefix(words_for_payload::<L>(capacity)), capacity);
             Err(crate::traits::SysexTryResizeError(capacity))
         }
     }
@@ -243,15 +265,16 @@ pub fn fit_payload<L: Layout>(
 ///
 /// The fields shared by the whole message (the group, and sysex8's stream id) are copied from
 /// the first packet.
-fn format_packets<L: Layout>(words: &mut [u32], payload_len: usize) {
-    let first_header = words[0];
-    let packet_count = words.len() / L::PACKET_WORDS;
+fn format_packets<L: Layout, B: BufferMut>(mut words: WordsMut<'_, B>, payload_len: usize) {
+    let first_header = words.get(0);
+    let packet_count = words.packet_count(L::PACKET_WORDS);
     debug_assert_eq!(
         words_for_payload::<L>(payload_len),
         packet_count * L::PACKET_WORDS,
         "The packets fit a payload of {payload_len} bytes"
     );
-    for (packet_index, packet) in words.chunks_exact_mut(L::PACKET_WORDS).enumerate() {
+    for packet_index in 0..packet_count {
+        let packet = words.packet_mut(packet_index, L::PACKET_WORDS);
         let len = (payload_len - packet_index * L::MAX_PAYLOAD).min(L::MAX_PAYLOAD);
         write_header::<L>(
             packet,
@@ -350,28 +373,48 @@ impl<L: Layout> ExactSizeIterator for PacketPayload<'_, L> {
 
 impl<L: Layout> core::iter::FusedIterator for PacketPayload<'_, L> {}
 
-/// The payload bytes of a whole message: the payload of each packet in turn.
-#[derive(Debug, Clone)]
-pub struct Payload<'a, L> {
-    packets: core::slice::ChunksExact<'a, u32>,
+/// The payload bytes of a whole message in a buffer of type `B`: the payload of each packet
+/// in turn.
+pub struct Payload<'a, L, B> {
+    packets: words::Packets<'a, B>,
     current: PacketPayload<'a, L>,
     len: usize,
 }
 
-impl<'a, L: Layout> Payload<'a, L> {
-    /// The payload of the message in `words`, which has at least one packet.
-    pub fn new(words: &'a [u32]) -> Self {
-        let mut packets = packets::<L>(words);
-        let first = packets.next().expect("A message has at least one packet");
+impl<L: Clone, B> Clone for Payload<'_, L, B> {
+    fn clone(&self) -> Self {
         Payload {
-            packets,
-            current: PacketPayload::new(first),
-            len: payload_len::<L>(words),
+            packets: self.packets.clone(),
+            current: self.current.clone(),
+            len: self.len,
         }
     }
 }
 
-impl<L: Layout> Iterator for Payload<'_, L> {
+impl<L: core::fmt::Debug, B: Buffer> core::fmt::Debug for Payload<'_, L, B> {
+    fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        fmt.debug_struct("Payload")
+            .field("packets", &self.packets)
+            .field("current", &self.current)
+            .field("len", &self.len)
+            .finish()
+    }
+}
+
+impl<'a, L: Layout, B: Buffer> Payload<'a, L, B> {
+    /// The payload of the message in `words`, which has at least one packet.
+    pub fn new(words: Words<'a, B>) -> Self {
+        let mut packets = packets::<L, _>(words);
+        let first = packets.next().expect("A message has at least one packet");
+        Payload {
+            packets,
+            current: PacketPayload::new(first),
+            len: payload_len::<L, _>(words),
+        }
+    }
+}
+
+impl<L: Layout, B: Buffer> Iterator for Payload<'_, L, B> {
     type Item = L::Byte;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -405,10 +448,10 @@ impl<L: Layout> Iterator for Payload<'_, L> {
     }
 }
 
-impl<L: Layout> ExactSizeIterator for Payload<'_, L> {
+impl<L: Layout, B: Buffer> ExactSizeIterator for Payload<'_, L, B> {
     fn len(&self) -> usize {
         self.len
     }
 }
 
-impl<L: Layout> core::iter::FusedIterator for Payload<'_, L> {}
+impl<L: Layout, B: Buffer> core::iter::FusedIterator for Payload<'_, L, B> {}

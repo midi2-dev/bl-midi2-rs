@@ -9,6 +9,8 @@ pub mod property;
 pub mod sysex_splice;
 #[cfg(any(feature = "sysex7", feature = "sysex8"))]
 pub mod sysex_ump;
+pub mod units;
+pub mod words;
 
 #[cfg(test)]
 pub mod test_support;

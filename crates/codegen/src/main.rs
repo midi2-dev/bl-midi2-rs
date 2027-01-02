@@ -112,18 +112,15 @@ fn rustfmt(source: &str) -> String {
     String::from_utf8(output.stdout).expect("rustfmt writes UTF-8")
 }
 
-/// `source` with `#[doc = "..."]` attributes written as `///` comments.
+/// `source` with `#[doc = "..."]` and `#[doc = r"..."]` attributes written as `///`
+/// comments.
 fn doc_comments(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     for line in source.lines() {
         let trimmed = line.trim_start();
-        let doc = trimmed
-            .strip_prefix("#[doc = \"")
-            .and_then(|rest| rest.strip_suffix("\"]"));
-        match doc {
+        match doc_text(trimmed) {
             Some(text) => {
                 let indent = &line[..line.len() - trimmed.len()];
-                let text = text.replace("\\\"", "\"").replace("\\\\", "\\");
                 out.push_str(&format!("{indent}///{text}"));
             }
             None if trimmed.starts_with("#[derive(") => out.push_str(&line.replace(" :: ", "::")),
@@ -132,6 +129,19 @@ fn doc_comments(source: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The text of a one-line doc attribute, unescaped, or `None` if `line` isn't one.
+///
+/// NOTE: `///` comments inside `quote!` become raw strings (`#[doc = r"..."]`), and
+/// `#[doc = #text]` becomes an escaped string.
+fn doc_text(line: &str) -> Option<String> {
+    let line = line.strip_prefix("#[doc = ")?.strip_suffix(']')?;
+    if let Some(raw) = line.strip_prefix("r\"") {
+        return raw.strip_suffix('"').map(str::to_owned);
+    }
+    let escaped = line.strip_prefix('"')?.strip_suffix('"')?;
+    Some(escaped.replace("\\\"", "\"").replace("\\\\", "\\"))
 }
 
 /// Reports stale files for `--check`.
