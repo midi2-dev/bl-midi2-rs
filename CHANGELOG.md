@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.12.0](https://github.com/midi2-dev/bl-midi2-rs/compare/0.11.2..0.12.0) - 2027-01-02
+
+### ✨ Features
+
+- *(codegen)* Generate message code from midi2_spec, starting with utility - ([ca1c64e](https://github.com/midi2-dev/bl-midi2-rs/commit/ca1c64e4dbafd8e75bf77ad110970abc47ba41c7))
+- *(spec)* Describe every UMP message in a Kaitai Struct spec crate - ([8d9d9d7](https://github.com/midi2-dev/bl-midi2-rs/commit/8d9d9d764dfbe5f06fe925dcf28241fc3849184c))
+- Non-contiguous buffers - ([f8189b3](https://github.com/midi2-dev/bl-midi2-rs/commit/f8189b3c80673bad3bed0752a289e7835080e0ae))
+
+### 🐛 Fixes
+
+- Cannot parse sysex8 with unexpected end - ([8745107](https://github.com/midi2-dev/bl-midi2-rs/commit/87451075f6531b5bdfdf5e9178a3bc2cccfed032))
+- Sysex7 messages now reject payload bytes with the first bit set high - ([b2bdb4c](https://github.com/midi2-dev/bl-midi2-rs/commit/b2bdb4c92897b19059749b2042bcdcc9c76a003d))
+- Size MIDI 1.0 tune request, time code and song position pointer bytes correctly - ([5d0f408](https://github.com/midi2-dev/bl-midi2-rs/commit/5d0f408a9fe2ee2076c989f09fdda9aaec73955f))
+- [**breaking**] Accept a bass note declared the same as the chord tonic - ([6c502f1](https://github.com/midi2-dev/bl-midi2-rs/commit/6c502f176c9cf704c120a5147b350982d836d6c3))
+- [**breaking**] Support the 7 suspended 4th chord type - ([7f5fd07](https://github.com/midi2-dev/bl-midi2-rs/commit/7f5fd0761b82f258380a8f55ef6760e09659b325))
+- Stop SetKeySignature panicking when set to zero flats - ([d956cef](https://github.com/midi2-dev/bl-midi2-rs/commit/d956cefc1c7d13a566c506d4091096705f912724))
+- Swap per-note management detach and reset flags to match the spec - ([74bbc87](https://github.com/midi2-dev/bl-midi2-rs/commit/74bbc87dc0bf3580854f30b0068920ce5a10cf6e))
+- [**breaking**] Drop accessors for fields the spec reserves - ([c57f380](https://github.com/midi2-dev/bl-midi2-rs/commit/c57f380e54c16dc7e66cc762b198f76acf4025e7))
+- Make function block discovery four words with the spec's filter bits - ([7bb8e9e](https://github.com/midi2-dev/bl-midi2-rs/commit/7bb8e9eb2c71954628ea853de1eaa1e967491034))
+- Parse accompanying performer name, recording date and location flex data - ([3b9d662](https://github.com/midi2-dev/bl-midi2-rs/commit/3b9d662eaf4f5768317d64d2d57085b0437ea8a3))
+- Put the program change bank MSB in byte 2 and the LSB in byte 3 - ([a55b890](https://github.com/midi2-dev/bl-midi2-rs/commit/a55b890d99e3d4855001b4183d8b03d2f5ccc162))
+- [**breaking**] Correct misspelled public enum variants - ([75a1250](https://github.com/midi2-dev/bl-midi2-rs/commit/75a1250e47150f676a87f877cfbe313a90cbb42c))
+- Encode per-note chorus send level and effect depth 5 correctly - ([34730cc](https://github.com/midi2-dev/bl-midi2-rs/commit/34730cce74c132fc24ace5af2c60464c9a800b1f))
+
+### 🛠️ Refactor
+
+- *(channel_voice2)* Generate MIDI 2.0 channel voice messages from midi2_spec - ([0ab9fdf](https://github.com/midi2-dev/bl-midi2-rs/commit/0ab9fdf8031fefaca62602b5314aa169222f4dcc))
+- *(flex_data)* Generate flex data messages from midi2_spec - ([6e64e69](https://github.com/midi2-dev/bl-midi2-rs/commit/6e64e69e934228796e3ddef685d469e38c8848ee))
+- *(spec)* Name the specification once, in ump.ksy - ([3fe662a](https://github.com/midi2-dev/bl-midi2-rs/commit/3fe662ab167e70a3c9923b1aaa9769af21a9d929))
+- *(ump_stream)* Generate UMP stream messages from midi2_spec - ([4ca1128](https://github.com/midi2-dev/bl-midi2-rs/commit/4ca11280ba614315cbe16109f1725fa1e6f9f274))
+- [**breaking**] Simplify and unify the sysex implementations - ([4971a77](https://github.com/midi2-dev/bl-midi2-rs/commit/4971a772899e84bcb593e397d983ab6632f50474))
+- [**breaking**] Drop midi2_proc and the work-in-progress MIDI-CI module - ([c322319](https://github.com/midi2-dev/bl-midi2-rs/commit/c322319d3ec28370c12d3e704a5b4d2609e26f7a))
+- Generate UmpMessage and BytesMessage from midi2_spec - ([2e9b3ce](https://github.com/midi2-dev/bl-midi2-rs/commit/2e9b3ce6faa845685b590db101945d889f30cc40))
+- Generate sysex7 and sysex8 messages from midi2_spec - ([dc985c1](https://github.com/midi2-dev/bl-midi2-rs/commit/dc985c102608932ed559afdf3fa6f6eb6644516e))
+- Generate channel voice 1 and system common messages from midi2_spec - ([45f2c44](https://github.com/midi2-dev/bl-midi2-rs/commit/45f2c44c7119b8b638f34b8ed088a793fddfcfe8))
+- Add const-generic field properties for generated messages - ([5f4ee4e](https://github.com/midi2-dev/bl-midi2-rs/commit/5f4ee4eed489515a3e42f1356fc2847788570978))
+
+### 📚 Documentation
+
+- Explain that named per-note controllers read back in generic form - ([d3c18e8](https://github.com/midi2-dev/bl-midi2-rs/commit/d3c18e81b226195d001796ce929df6c96b945fcf))
+
+## New Contributors ❤️
+
+* @Zixu-Toby-He made their first contribution in [#94](https://github.com/midi2-dev/bl-midi2-rs/pull/94)
+
 ## [0.11.2](https://github.com/midi2-dev/bl-midi2-rs/compare/0.11.1..0.11.2) - 2026-12-30
 
 ### 🐛 Fixes

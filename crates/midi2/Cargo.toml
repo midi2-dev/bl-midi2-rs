@@ -1,6 +1,6 @@
 [package]
 name = "midi2"
-version = "0.11.2"
+version = "0.12.0"
 description = "Ergonomic, versatile, strong types wrapping MIDI 2.0 message data."
 edition = "2021"
 readme = "README.md"
