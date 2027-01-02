@@ -11,85 +11,64 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # NOTE: verbose cargo output in CI only; the justfile's commands stay quiet locally.
+  CARGO_TERM_VERBOSE: true
 
+# NOTE: each job runs one check from the justfile (`just check` runs them all),
+# with the tools of the flake's dev shell; see .github/actions/dev-shell.
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: Run tests
-      run: cargo test --all-targets --verbose --all-features
-    - name: Run no features
-      run: cargo test --all-targets --verbose --no-default-features
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dev-shell
+      - name: Test with every feature, then with none
+        run: just test
 
-  features:
+  hack:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install cargo-hack
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-hack
-      # NOTE: --workspace checks each package on its own, so features enabled by
-      # the examples can't hide a feature that doesn't build alone. The fuzz
-      # targets are left out, as in the test job.
+      - uses: ./.github/actions/dev-shell
       - name: Check every feature
-        run: cargo hack check --workspace --exclude midi2-fuzz --each-feature --no-dev-deps
+        run: just hack
 
   codegen:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install rustfmt
-        run: rustup component add rustfmt
-      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/dev-shell
       - name: Check the generated message code is up to date
-        run: just generate --check
+        run: just check-codegen
 
   kaitai:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - name: Install the Kaitai Struct Python runtime
-        run: pip install kaitaistruct==0.11
-      - name: Compile the message description with Kaitai
-        run: nix shell nixpkgs#kaitai-struct-compiler -c kaitai-struct-compiler -t python --outdir "$RUNNER_TEMP/ksy" crates/spec/ksy/ump.ksy
-      - name: Decode test vectors with the generated parser
-        run: python crates/spec/tests/kaitai/decode.py "$RUNNER_TEMP/ksy"
+      - uses: ./.github/actions/dev-shell
+      - name: Check the message description with Kaitai
+        run: just check-kaitai
 
   deny:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check all
-          manifest-path: crates/midi2/Cargo.toml
+      - uses: ./.github/actions/dev-shell
+      - name: Check the dependencies
+        run: just deny
 
   clippy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Clippy
-        run: rustup component add clippy
-      - name: Clippy version
-        run: cargo clippy --version
+      - uses: ./.github/actions/dev-shell
       - name: Run Clippy
-        run: cargo clippy --all-features -- -D warnings
+        run: just clippy
 
   markdown:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # NOTE: runs the hooks from .pre-commit-config.yaml, so CI checks with the
-      # same versions and settings as the git hooks.
-      - name: Check the markdown formatting
-        run: pipx run pre-commit run prettier --all-files --show-diff-on-failure
-      - name: Lint the markdown
-        # NOTE: lint even when the formatting check fails, to report both.
-        if: ${{ !cancelled() }}
-        run: pipx run pre-commit run markdownlint-cli2 --all-files
+      - uses: ./.github/actions/dev-shell
+      - name: Check the markdown
+        run: just check-markdown

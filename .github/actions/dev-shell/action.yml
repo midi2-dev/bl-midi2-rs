@@ -1,0 +1,21 @@
+name: Dev shell
+description: >-
+  Install Nix, restore the Nix store from the cache, and load the flake's
+  default dev shell into the environment of the job's later steps, so CI runs
+  its checks with the tools used for local development.
+
+runs:
+  using: composite
+  steps:
+    - uses: nixbuild/nix-quick-install-action@v30
+    # NOTE: restores the dev shell's store paths, so a job downloads and builds
+    # them only when flake.nix or flake.lock change. The cache is saved after
+    # the job. Parallel jobs on a cache miss race to save it: one wins and the
+    # rest only warn.
+    - uses: nix-community/cache-nix-action@v7
+      with:
+        primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+        restore-prefixes-first-match: nix-${{ runner.os }}-
+    # NOTE: exports the shell's variables and PATH to the job's later steps, so
+    # they run as plain `run:` steps.
+    - uses: nicknovitski/nix-develop@v1
