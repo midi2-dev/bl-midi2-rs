@@ -22,7 +22,9 @@ It installs and configures:
 - [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz), to run the fuzz targets
 - [release-plz](https://release-plz.dev) and [git-cliff](https://git-cliff.org),
   to preview releases and the changelog
-- the [Kaitai Struct](https://kaitai.io) compiler, to check the message description
+- the [Kaitai Struct](https://kaitai.io) compiler and its Python runtime, to check the message description
+- [cargo-hack](https://github.com/taiki-e/cargo-hack) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny),
+  for the checks CI runs
 
 If you use [direnv](https://direnv.net/),
 the `.envrc` enters that shell for you whenever you `cd` into the repo.
@@ -158,13 +160,17 @@ Run `just` on its own to list them.
 | Command         | What it does                                                                 |
 | --------------- | ---------------------------------------------------------------------------- |
 | `just build`    | Builds the whole project. Arguments go to `cargo build`.                     |
-| `just test`     | Tests the whole project. Arguments go to `cargo test`.                       |
+| `just test`     | Tests the whole project with every feature, then none. Arguments go to both. |
 | `just generate` | Regenerates the message code (see below). `--check` only checks it.          |
 | `just fuzz`     | Runs each sysex fuzz target for 60 seconds; `just fuzz 600`, for 10 minutes. |
+| `just check`    | Runs every check CI runs.                                                    |
 
 "The whole project" is every crate in the workspace but the fuzz targets,
 which only cargo-fuzz can build.
 Plain `cargo build` and `cargo test` cover the same crates.
+
+Each CI job runs one of the recipes `just check` runs, such as `just clippy`,
+in the same dev shell, so `just check` runs locally what CI runs.
 
 ## 🧱 Building 🧱
 
@@ -179,7 +185,7 @@ When adding new features please try to cover the new code
 with appropriate unit test cases.
 
 ```shell
-> just test --all-features
+> just test
 ```
 
 ### Fuzzing
@@ -369,5 +375,5 @@ which now holds only its tests.
 
 1. Edit the group's `.ksy` file. Check fields against the spec's figures, and give each message a `doc-ref`.
 2. If the message needs something Rust-specific, such as a hand-written codec, add it to `bindings.rs`.
-3. Run `just generate`, then `just test --all-features`.
+3. Run `just generate`, then `just test`.
 4. Add tests next to the message, in its own file, as the existing ones do.
