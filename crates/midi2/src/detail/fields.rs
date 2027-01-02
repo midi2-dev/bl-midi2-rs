@@ -15,7 +15,10 @@ use crate::{
     buffer::{
         Buffer, BufferMut, SpecialiseU32, SpecialiseU8, UnitPrivate, UNIT_ID_U32, UNIT_ID_U8,
     },
-    detail::property::{Property, ReadProperty, WriteProperty},
+    detail::{
+        property::{Property, ReadProperty, WriteProperty},
+        words::{Words, WordsMut},
+    },
     error::InvalidData,
     ux::{u14, u7},
 };
@@ -120,12 +123,12 @@ fn write_byte_bits(byte: &mut u8, msb: u32, lsb: u32, bits: u32) {
 }
 
 /// The words of a UMP buffer, or `None` for a byte buffer.
-fn ump_words<B: Buffer>(buffer: &B) -> Option<&[u32]> {
+fn ump_words<B: Buffer>(buffer: &B) -> Option<Words<'_, B>> {
     (<B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32).then(|| buffer.specialise_u32())
 }
 
 /// The words of a UMP buffer, or `None` for a byte buffer.
-fn ump_words_mut<B: Buffer + BufferMut>(buffer: &mut B) -> Option<&mut [u32]> {
+fn ump_words_mut<B: Buffer + BufferMut>(buffer: &mut B) -> Option<WordsMut<'_, B>> {
     if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
         Some(buffer.specialise_u32_mut())
     } else {
@@ -163,7 +166,7 @@ impl<'a, T: FieldValue, B: Buffer, const WORD: usize, const MSB: u32, const LSB:
 {
     fn read(buffer: &'a B) -> T {
         ump_words(buffer).map_or_else(T::default, |words| {
-            T::from_bits(read_bits(words[WORD], MSB, LSB))
+            T::from_bits(read_bits(words.get(WORD), MSB, LSB))
         })
     }
     fn validate(_buffer: &B) -> Result<(), InvalidData> {
@@ -175,8 +178,8 @@ impl<T: FieldValue, B: Buffer + BufferMut, const WORD: usize, const MSB: u32, co
     WriteProperty<B> for UmpBits<T, WORD, MSB, LSB>
 {
     fn write(buffer: &mut B, v: T) {
-        if let Some(words) = ump_words_mut(buffer) {
-            write_bits(&mut words[WORD], MSB, LSB, v.to_bits());
+        if let Some(mut words) = ump_words_mut(buffer) {
+            write_bits(words.get_mut(WORD), MSB, LSB, v.to_bits());
         }
     }
     fn validate(_v: &T) -> Result<(), InvalidData> {
@@ -226,7 +229,7 @@ impl<
 {
     fn read(buffer: &'a B) -> T {
         if let Some(words) = ump_words(buffer) {
-            return T::from_bits(read_bits(words[WORD], MSB, LSB));
+            return T::from_bits(read_bits(words.get(WORD), MSB, LSB));
         }
         let bytes = bytes(buffer).expect("A buffer holds either words or bytes");
         T::from_bits(read_byte_bits(bytes[BYTE], BYTE_MSB, BYTE_LSB))
@@ -249,8 +252,8 @@ impl<
 {
     fn write(buffer: &mut B, v: T) {
         let bits = v.to_bits();
-        if let Some(words) = ump_words_mut(buffer) {
-            write_bits(&mut words[WORD], MSB, LSB, bits);
+        if let Some(mut words) = ump_words_mut(buffer) {
+            write_bits(words.get_mut(WORD), MSB, LSB, bits);
         } else if let Some(bytes) = bytes_mut(buffer) {
             write_byte_bits(&mut bytes[BYTE], BYTE_MSB, BYTE_LSB, bits);
         }
@@ -290,7 +293,7 @@ impl<'a, B: Buffer, const WORD: usize, const LOW_LSB: u32, const HIGH_LSB: u32> 
 {
     fn read(buffer: &'a B) -> u14 {
         ump_words(buffer).map_or_else(u14::default, |words| {
-            let word = words[WORD];
+            let word = words.get(WORD);
             u14_from_parts(
                 read_bits(word, LOW_LSB + 6, LOW_LSB),
                 read_bits(word, HIGH_LSB + 6, HIGH_LSB),
@@ -306,10 +309,10 @@ impl<B: Buffer + BufferMut, const WORD: usize, const LOW_LSB: u32, const HIGH_LS
     WriteProperty<B> for UmpU14<WORD, LOW_LSB, HIGH_LSB>
 {
     fn write(buffer: &mut B, v: u14) {
-        if let Some(words) = ump_words_mut(buffer) {
+        if let Some(mut words) = ump_words_mut(buffer) {
             let (low, high) = u14_to_parts(v);
-            write_bits(&mut words[WORD], LOW_LSB + 6, LOW_LSB, low);
-            write_bits(&mut words[WORD], HIGH_LSB + 6, HIGH_LSB, high);
+            write_bits(words.get_mut(WORD), LOW_LSB + 6, LOW_LSB, low);
+            write_bits(words.get_mut(WORD), HIGH_LSB + 6, HIGH_LSB, high);
         }
     }
     fn validate(_v: &u14) -> Result<(), InvalidData> {
@@ -418,7 +421,7 @@ impl<'a, B: Buffer, const N: usize, const WORD: usize, const FIRST_BYTE: u32> Re
         if let Some(words) = ump_words(buffer) {
             for (i, septet) in (0_u32..).zip(septets.iter_mut()) {
                 let lsb = byte_lsb(FIRST_BYTE + i);
-                *septet = u7::from_bits(read_bits(words[WORD], lsb + 6, lsb));
+                *septet = u7::from_bits(read_bits(words.get(WORD), lsb + 6, lsb));
             }
         }
         septets
@@ -432,10 +435,10 @@ impl<B: Buffer + BufferMut, const N: usize, const WORD: usize, const FIRST_BYTE:
     WriteProperty<B> for UmpSeptets<N, WORD, FIRST_BYTE>
 {
     fn write(buffer: &mut B, v: [u7; N]) {
-        if let Some(words) = ump_words_mut(buffer) {
+        if let Some(mut words) = ump_words_mut(buffer) {
             for (i, septet) in (0_u32..).zip(v) {
                 let lsb = byte_lsb(FIRST_BYTE + i);
-                write_bits(&mut words[WORD], lsb + 6, lsb, septet.to_bits());
+                write_bits(words.get_mut(WORD), lsb + 6, lsb, septet.to_bits());
             }
         }
     }
@@ -466,12 +469,12 @@ impl<'a, E: FieldEnum + Default, B: Buffer, const WORD: usize, const MSB: u32, c
         // NOTE: validated buffers always decode. Anything else reads as the
         // default rather than panicking.
         ump_words(buffer)
-            .and_then(|words| E::from_bits(read_bits(words[WORD], MSB, LSB)).ok())
+            .and_then(|words| E::from_bits(read_bits(words.get(WORD), MSB, LSB)).ok())
             .unwrap_or_default()
     }
     fn validate(buffer: &B) -> Result<(), InvalidData> {
         match ump_words(buffer) {
-            Some(words) => E::from_bits(read_bits(words[WORD], MSB, LSB)).map(|_| ()),
+            Some(words) => E::from_bits(read_bits(words.get(WORD), MSB, LSB)).map(|_| ()),
             None => Ok(()),
         }
     }
@@ -486,8 +489,8 @@ impl<
     > WriteProperty<B> for UmpEnum<E, WORD, MSB, LSB>
 {
     fn write(buffer: &mut B, v: E) {
-        if let Some(words) = ump_words_mut(buffer) {
-            write_bits(&mut words[WORD], MSB, LSB, v.to_bits());
+        if let Some(mut words) = ump_words_mut(buffer) {
+            write_bits(words.get_mut(WORD), MSB, LSB, v.to_bits());
         }
     }
     fn validate(_v: &E) -> Result<(), InvalidData> {
@@ -512,10 +515,14 @@ pub struct UmpUnion<
 >(PhantomData<U>);
 
 /// The tag and payload bits of a union field in `words`.
-fn union_parts(words: &[u32], tag: (usize, u32, u32), payload: (usize, u32, u32)) -> (u32, u32) {
+fn union_parts<B: Buffer>(
+    words: Words<'_, B>,
+    tag: (usize, u32, u32),
+    payload: (usize, u32, u32),
+) -> (u32, u32) {
     (
-        read_bits(words[tag.0], tag.1, tag.2),
-        read_bits(words[payload.0], payload.1, payload.2),
+        read_bits(words.get(tag.0), tag.1, tag.2),
+        read_bits(words.get(payload.0), payload.1, payload.2),
     )
 }
 
@@ -577,10 +584,10 @@ impl<
     > WriteProperty<B> for UmpUnion<U, TAG_WORD, TAG_MSB, TAG_LSB, WORD, MSB, LSB>
 {
     fn write(buffer: &mut B, v: U) {
-        if let Some(words) = ump_words_mut(buffer) {
+        if let Some(mut words) = ump_words_mut(buffer) {
             let (tag, payload) = v.to_parts();
-            write_bits(&mut words[TAG_WORD], TAG_MSB, TAG_LSB, tag);
-            write_bits(&mut words[WORD], MSB, LSB, payload);
+            write_bits(words.get_mut(TAG_WORD), TAG_MSB, TAG_LSB, tag);
+            write_bits(words.get_mut(WORD), MSB, LSB, payload);
         }
     }
     fn validate(_v: &U) -> Result<(), InvalidData> {
@@ -647,7 +654,7 @@ impl<
     fn read(_buffer: &'a B) {}
     fn validate(buffer: &B) -> Result<(), InvalidData> {
         match ump_words(buffer) {
-            Some(words) if read_bits(words[WORD], MSB, LSB) != VALUE => {
+            Some(words) if read_bits(words.get(WORD), MSB, LSB) != VALUE => {
                 Err(InvalidData(E::MESSAGE))
             }
             _ => Ok(()),
@@ -665,8 +672,8 @@ impl<
     > WriteProperty<B> for Constant<E, WORD, MSB, LSB, VALUE>
 {
     fn write(buffer: &mut B, _v: ()) {
-        if let Some(words) = ump_words_mut(buffer) {
-            write_bits(&mut words[WORD], MSB, LSB, VALUE);
+        if let Some(mut words) = ump_words_mut(buffer) {
+            write_bits(words.get_mut(WORD), MSB, LSB, VALUE);
         }
     }
     fn validate(_v: &()) -> Result<(), InvalidData> {
@@ -719,7 +726,7 @@ impl<
     fn read(_buffer: &'a B) {}
     fn validate(buffer: &B) -> Result<(), InvalidData> {
         let value = match (ump_words(buffer), bytes(buffer)) {
-            (Some(words), _) => read_bits(words[WORD], MSB, LSB),
+            (Some(words), _) => read_bits(words.get(WORD), MSB, LSB),
             (None, Some(bytes)) => read_byte_bits(bytes[BYTE], BYTE_MSB, BYTE_LSB),
             (None, None) => unreachable!("A buffer holds either words or bytes"),
         };
@@ -744,8 +751,8 @@ impl<
     > WriteProperty<B> for HybridConstant<E, WORD, MSB, LSB, BYTE, BYTE_MSB, BYTE_LSB, VALUE>
 {
     fn write(buffer: &mut B, _v: ()) {
-        if let Some(words) = ump_words_mut(buffer) {
-            write_bits(&mut words[WORD], MSB, LSB, VALUE);
+        if let Some(mut words) = ump_words_mut(buffer) {
+            write_bits(words.get_mut(WORD), MSB, LSB, VALUE);
         } else if let Some(bytes) = bytes_mut(buffer) {
             write_byte_bits(&mut bytes[BYTE], BYTE_MSB, BYTE_LSB, VALUE);
         }
@@ -797,7 +804,7 @@ impl<
         let Some(words) = ump_words(buffer) else {
             return Ok(());
         };
-        if (MIN..=MAX).contains(&read_bits(words[WORD], MSB, LSB)) {
+        if (MIN..=MAX).contains(&read_bits(words.get(WORD), MSB, LSB)) {
             Ok(())
         } else {
             Err(InvalidData("Field value out of range"))
@@ -855,7 +862,7 @@ impl<
     > ReadProperty<'a, B> for UmpOptionalEnum<E, WORD, MSB, LSB, ABSENT>
 {
     fn read(buffer: &'a B) -> Option<E> {
-        let bits = read_bits(ump_words(buffer)?[WORD], MSB, LSB);
+        let bits = read_bits(ump_words(buffer)?.get(WORD), MSB, LSB);
         if bits == ABSENT {
             return None;
         }
@@ -865,7 +872,7 @@ impl<
         let Some(words) = ump_words(buffer) else {
             return Ok(());
         };
-        let bits = read_bits(words[WORD], MSB, LSB);
+        let bits = read_bits(words.get(WORD), MSB, LSB);
         if bits == ABSENT {
             return Ok(());
         }
@@ -883,9 +890,9 @@ impl<
     > WriteProperty<B> for UmpOptionalEnum<E, WORD, MSB, LSB, ABSENT>
 {
     fn write(buffer: &mut B, v: Option<E>) {
-        if let Some(words) = ump_words_mut(buffer) {
+        if let Some(mut words) = ump_words_mut(buffer) {
             let bits = v.map_or(ABSENT, E::to_bits);
-            write_bits(&mut words[WORD], MSB, LSB, bits);
+            write_bits(words.get_mut(WORD), MSB, LSB, bits);
         }
     }
     fn validate(_v: &Option<E>) -> Result<(), InvalidData> {
@@ -966,8 +973,8 @@ impl<
 {
     fn read(buffer: &'a B) -> Option<T> {
         let words = ump_words(buffer)?;
-        let selector = read_bits(words[SELECTOR_WORD], SELECTOR_MSB, SELECTOR_LSB);
-        (selector == PRESENT).then(|| T::from_bits(read_bits(words[WORD], MSB, LSB)))
+        let selector = read_bits(words.get(SELECTOR_WORD), SELECTOR_MSB, SELECTOR_LSB);
+        (selector == PRESENT).then(|| T::from_bits(read_bits(words.get(WORD), MSB, LSB)))
     }
     fn validate(_buffer: &B) -> Result<(), InvalidData> {
         Ok(())
@@ -999,7 +1006,7 @@ impl<
     >
 {
     fn write(buffer: &mut B, v: Option<T>) {
-        let Some(words) = ump_words_mut(buffer) else {
+        let Some(mut words) = ump_words_mut(buffer) else {
             return;
         };
         let (selector, bits) = match v {
@@ -1007,12 +1014,12 @@ impl<
             None => (ABSENT, 0),
         };
         write_bits(
-            &mut words[SELECTOR_WORD],
+            words.get_mut(SELECTOR_WORD),
             SELECTOR_MSB,
             SELECTOR_LSB,
             selector,
         );
-        write_bits(&mut words[WORD], MSB, LSB, bits);
+        write_bits(words.get_mut(WORD), MSB, LSB, bits);
     }
     fn validate(_v: &Option<T>) -> Result<(), InvalidData> {
         Ok(())
@@ -1085,7 +1092,7 @@ impl<
 {
     fn read(buffer: &'a B) -> Option<u14> {
         let words = ump_words(buffer)?;
-        let selector = read_bits(words[SELECTOR_WORD], SELECTOR_MSB, SELECTOR_LSB);
+        let selector = read_bits(words.get(SELECTOR_WORD), SELECTOR_MSB, SELECTOR_LSB);
         (selector == PRESENT)
             .then(|| <UmpU14<WORD, LOW_LSB, HIGH_LSB> as ReadProperty<B>>::read(buffer))
     }
@@ -1119,9 +1126,9 @@ impl<
     fn write(buffer: &mut B, v: Option<u14>) {
         let selector = if v.is_some() { PRESENT } else { ABSENT };
         <UmpU14<WORD, LOW_LSB, HIGH_LSB> as WriteProperty<B>>::write(buffer, v.unwrap_or_default());
-        if let Some(words) = ump_words_mut(buffer) {
+        if let Some(mut words) = ump_words_mut(buffer) {
             write_bits(
-                &mut words[SELECTOR_WORD],
+                words.get_mut(SELECTOR_WORD),
                 SELECTOR_MSB,
                 SELECTOR_LSB,
                 selector,

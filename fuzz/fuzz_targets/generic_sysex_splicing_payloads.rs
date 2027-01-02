@@ -8,13 +8,19 @@ struct FixedSizeBuffer<U: midi2::buffer::Unit>(Vec<U>);
 
 impl<U: midi2::buffer::Unit> midi2::buffer::Buffer for FixedSizeBuffer<U> {
     type Unit = U;
-    fn buffer(&self) -> &[Self::Unit] {
+    fn chunk_len(&self) -> usize {
+        self.0.len()
+    }
+    fn chunk_count(&self) -> usize {
+        1
+    }
+    fn chunk(&self, _index: usize) -> &[Self::Unit] {
         &self.0
     }
 }
 
 impl<U: midi2::buffer::Unit> midi2::buffer::BufferMut for FixedSizeBuffer<U> {
-    fn buffer_mut(&mut self) -> &mut [Self::Unit] {
+    fn chunk_mut(&mut self, _index: usize) -> &mut [Self::Unit] {
         &mut self.0
     }
 }

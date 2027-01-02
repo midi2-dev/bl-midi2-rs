@@ -5,7 +5,7 @@ pub struct Packet(pub(crate) [u32; 4]);
 
 impl core::fmt::Debug for Packet {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::fmt::Result {
-        crate::detail::debug::fmt_units(fmt, "Packet", &self.0[..])
+        crate::detail::debug::fmt_units(fmt, "Packet", &self.0)
     }
 }
 

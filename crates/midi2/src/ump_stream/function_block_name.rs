@@ -1,6 +1,9 @@
 use crate::{
     buffer::{BufferMut, Ump},
-    detail::property,
+    detail::{
+        property,
+        words::{Words, WordsMut},
+    },
 };
 
 pub struct FunctionBlockProperty;
@@ -13,12 +16,10 @@ impl<'a, B: Ump> property::ReadProperty<'a, B> for FunctionBlockProperty {
     fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
         use crate::detail::BitOps;
 
-        let function_block = buffer.buffer()[0].octet(2);
-        if !buffer
-            .buffer()
-            .as_chunks::<4>()
-            .0
-            .iter()
+        let words = Words::new(buffer);
+        let function_block = words.get(0).octet(2);
+        if !words
+            .packets(4)
             .all(|packet| packet[0].octet(2) == function_block)
         {
             Err(crate::error::InvalidData(
@@ -30,7 +31,7 @@ impl<'a, B: Ump> property::ReadProperty<'a, B> for FunctionBlockProperty {
     }
     fn read(buffer: &'a B) -> Self::Type {
         use crate::detail::BitOps;
-        buffer.buffer()[0].octet(2)
+        Words::new(buffer).get(0).octet(2)
     }
 }
 
@@ -43,22 +44,23 @@ impl<B: Ump + BufferMut> property::WriteProperty<B> for FunctionBlockProperty {
     }
     fn write(buffer: &mut B, v: Self::Type) {
         use crate::detail::BitOps;
-        for packet in buffer.buffer_mut().as_chunks_mut::<4>().0 {
-            packet[0].set_octet(2, v);
+        let mut words = WordsMut::new(buffer);
+        for index in 0..words.packet_count(4) {
+            words.packet_mut(index, 4)[0].set_octet(2, v);
         }
     }
 }
 
 pub struct TextReadBytesProperty<'a>(core::marker::PhantomData<&'a u8>);
 
-impl<'a, B: Ump> property::Property<B> for TextReadBytesProperty<'a> {
-    type Type = crate::ump_stream::TextBytesIterator<'a>;
+impl<'a, B: 'a + Ump> property::Property<B> for TextReadBytesProperty<'a> {
+    type Type = crate::ump_stream::TextBytesIterator<'a, B>;
 }
 
 impl<'a, B: 'a + Ump> property::ReadProperty<'a, B> for TextReadBytesProperty<'a> {
     fn read(buffer: &'a B) -> <Self as property::Property<B>>::Type {
         crate::ump_stream::TextBytesIterator {
-            buffer: buffer.buffer(),
+            buffer: Words::new(buffer),
             packet_index: 0,
             byte_index: 0,
             offset: 1,

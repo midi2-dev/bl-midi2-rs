@@ -127,7 +127,7 @@ fn trait_impl(aggregate: &Aggregate, t: AggregateTrait) -> TokenStream {
         Data => {
             let arms = arms(aggregate, |_| quote! { crate::traits::Data::data(m) });
             quote! {
-                impl<B: #constraint> crate::traits::Data<B> for #ident<B> {
+                impl<B: #constraint + crate::buffer::Contiguous> crate::traits::Data<B> for #ident<B> {
                     fn data(&self) -> &[B::Unit] {
                         match self { #arms }
                     }
@@ -138,7 +138,8 @@ fn trait_impl(aggregate: &Aggregate, t: AggregateTrait) -> TokenStream {
             let arms = arms(aggregate, |_| quote! { crate::Packets::packets(m) });
             quote! {
                 impl<B: crate::buffer::Ump> crate::Packets for #ident<B> {
-                    fn packets(&self) -> crate::PacketsIterator<'_> {
+                    type Buffer = B;
+                    fn packets(&self) -> crate::PacketsIterator<'_, B> {
                         match self { #arms }
                     }
                 }
@@ -267,34 +268,34 @@ fn conversion(
 
 fn rebuffer(aggregate: &Aggregate, fallible: bool) -> TokenStream {
     let ident = &aggregate.ident;
-    let (trait_ident, method, from_buffer, question, result) = match fallible {
+    let (trait_ident, method, copy_trait, question, result) = match fallible {
         true => (
             quote! { TryRebufferFrom },
             quote! { try_rebuffer_from },
-            quote! { TryFromBuffer },
+            quote! { TryCopyFrom },
             quote! { ? },
             quote! { core::result::Result<Self, crate::error::BufferOverflow> },
         ),
         false => (
             quote! { RebufferFrom },
             quote! { rebuffer_from },
-            quote! { FromBuffer },
+            quote! { CopyFrom },
             TokenStream::new(),
             quote! { Self },
         ),
     };
     let generics = match (aggregate.bytes_only, aggregate.representation) {
         (true, _) => quote! {
-            <A: crate::buffer::Bytes, B: crate::buffer::Bytes + crate::buffer::#from_buffer<A>>
+            <A: crate::buffer::Bytes, B: crate::buffer::Bytes + crate::buffer::#copy_trait<A>>
         },
         (false, Representation::Ump) => quote! {
-            <A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::#from_buffer<A>>
+            <A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::#copy_trait<A>>
         },
         (false, Representation::UmpOrBytes) => quote! {
             <
                 U: crate::buffer::Unit,
                 A: crate::buffer::Buffer<Unit = U>,
-                B: crate::buffer::Buffer<Unit = U> + crate::buffer::#from_buffer<A>,
+                B: crate::buffer::Buffer<Unit = U> + crate::buffer::#copy_trait<A>,
             >
         },
     };
@@ -388,15 +389,14 @@ fn try_from_impl(spec: &Spec, group: &Group, aggregate: &Aggregate, unknown: &st
         .map(|(m, v)| {
             let key = proc_macro2::Literal::u64_unsuffixed(dispatch_key(spec, group, m));
             let (variant, ty) = (&v.ident, &v.ty);
-            quote! { #key => #ident::#variant(#ty::try_from(buffer)?), }
+            quote! { #key => #ident::#variant(#ty::try_from_buffer(buffer)?), }
         });
     let ump_key = read_key(&ump_fields, &quote! { words }, false);
-    let (generic, unit, key) = match aggregate.representation {
-        Representation::Ump => (
-            TokenStream::new(),
-            quote! { u32 },
-            quote! { { let words = buffer; #ump_key } },
-        ),
+    let key = match aggregate.representation {
+        Representation::Ump => quote! {
+            let words = crate::buffer::Buffer::chunk(&buffer, 0);
+            #ump_key
+        },
         Representation::UmpOrBytes => {
             let bytes = first.bytes.as_ref().expect("Every message has a byte form");
             let byte_fields: Vec<_> = group
@@ -411,39 +411,70 @@ fn try_from_impl(spec: &Spec, group: &Group, aggregate: &Aggregate, unknown: &st
                 })
                 .collect();
             let bytes_key = read_key(&byte_fields, &quote! { bytes }, true);
-            (
-                quote! { U: crate::buffer::Unit },
-                quote! { U },
-                quote! {
-                    match <U as crate::buffer::UnitPrivate>::UNIT_ID {
-                        crate::buffer::UNIT_ID_U32 => {
-                            let words = <U as crate::buffer::UnitPrivate>::specialise_buffer_u32(buffer);
-                            #ump_key
-                        }
-                        crate::buffer::UNIT_ID_U8 => {
-                            let bytes = <U as crate::buffer::UnitPrivate>::specialise_buffer_u8(buffer);
-                            #bytes_key
-                        }
-                        _ => unreachable!(),
+            quote! {
+                let first = crate::buffer::Buffer::chunk(&buffer, 0);
+                match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
+                    crate::buffer::UNIT_ID_U32 => {
+                        let words = <B::Unit as crate::buffer::UnitPrivate>::specialise_buffer_u32(first);
+                        #ump_key
                     }
-                },
-            )
+                    crate::buffer::UNIT_ID_U8 => {
+                        let bytes = <B::Unit as crate::buffer::UnitPrivate>::specialise_buffer_u8(first);
+                        #bytes_key
+                    }
+                    _ => unreachable!(),
+                }
+            }
         }
     };
-    let generic = (!generic.is_empty()).then(|| quote! { , #generic });
+    let constraint = constraint(aggregate);
+    let try_from = |generics: TokenStream, buffer: TokenStream| {
+        quote! {
+            impl<#generics> core::convert::TryFrom<#buffer> for #ident<#buffer> {
+                type Error = crate::error::InvalidData;
+                fn try_from(buffer: #buffer) -> core::result::Result<Self, Self::Error> {
+                    Self::try_from_buffer(buffer)
+                }
+            }
+        }
+    };
+    let unit = match aggregate.representation {
+        Representation::Ump => quote! { u32 },
+        Representation::UmpOrBytes => quote! { U },
+    };
+    let generic = match aggregate.representation {
+        Representation::Ump => TokenStream::new(),
+        Representation::UmpOrBytes => quote! { , U: crate::buffer::Unit },
+    };
+    let from_slice = try_from(quote! { 'a #generic }, quote! { &'a [#unit] });
+    let from_chunks = try_from(quote! { 'a, 'b }, quote! { &'a [&'b [u32]] });
+    let from_chunks_mut = try_from(quote! { 'a, 'b }, quote! { &'a mut [&'b mut [u32]] });
+    let arms = arms.collect::<Vec<_>>();
     quote! {
-        impl<'a #generic> core::convert::TryFrom<&'a [#unit]> for #ident<&'a [#unit]> {
-            type Error = crate::error::InvalidData;
-            fn try_from(buffer: &'a [#unit]) -> core::result::Result<Self, Self::Error> {
-                if buffer.is_empty() {
+        impl<B: #constraint> #ident<B> {
+            /// Wrap `buffer` as whichever message it holds, if it holds a valid one.
+            ///
+            /// `buffer` can be of any buffer type, contiguous or chunked: see the
+            /// [buffer module docs](crate::buffer).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer` doesn't hold a valid
+            /// message of the group.
+            pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+                if crate::detail::units::len(&buffer) == 0 {
                     return Err(crate::error::InvalidData("Slice is too short"));
                 }
-                let key = #key;
+                let key = { #key };
                 Ok(match key {
                     #(#arms)*
                     _ => return Err(crate::error::InvalidData(#unknown)),
                 })
             }
         }
+
+        #from_slice
+        #from_chunks
+        #from_chunks_mut
     }
 }

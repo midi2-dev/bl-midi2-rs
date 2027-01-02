@@ -4,6 +4,7 @@ use crate::{
     buffer::{BufferMut, Ump},
     detail::{
         property::{Property, ReadProperty, WriteProperty},
+        words::{Words, WordsMut},
         BitOps,
     },
 };
@@ -49,10 +50,10 @@ pub enum Bank {
     PerformanceText,
 }
 
-pub trait FlexDataMessage<B: crate::buffer::Ump>: crate::traits::Data<B> {
+pub trait FlexDataMessage<B: crate::buffer::Ump>: crate::Packets<Buffer = B> {
     fn bank(&self) -> Bank {
         use Bank::*;
-        match (self.data()[0] & 0x0000_FF00) >> 8 {
+        match (first_word(self) & 0x0000_FF00) >> 8 {
             0x0 => SetupAndPerformance,
             0x1 => MetadataText,
             0x2 => PerformanceText,
@@ -60,8 +61,16 @@ pub trait FlexDataMessage<B: crate::buffer::Ump>: crate::traits::Data<B> {
         }
     }
     fn status(&self) -> u8 {
-        self.data()[0].octet(3)
+        first_word(self).octet(3)
     }
+}
+
+/// The first word of a message.
+fn first_word<M: crate::Packets + ?Sized>(message: &M) -> u32 {
+    message
+        .packets()
+        .next()
+        .expect("A message has at least one packet")[0]
 }
 
 struct StatusProperty<const STATUS: u8>;
@@ -73,11 +82,8 @@ impl<const STATUS: u8, B: Ump> Property<B> for StatusProperty<STATUS> {
 impl<'a, const STATUS: u8, B: Ump> ReadProperty<'a, B> for StatusProperty<STATUS> {
     fn read(_buffer: &'a B) -> Self::Type {}
     fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        if buffer
-            .buffer()
-            .as_chunks::<4>()
-            .0
-            .iter()
+        if Words::new(buffer)
+            .packets(4)
             .all(|packet| packet[0].octet(3) == STATUS)
         {
             Ok(())
@@ -89,7 +95,7 @@ impl<'a, const STATUS: u8, B: Ump> ReadProperty<'a, B> for StatusProperty<STATUS
 
 impl<const STATUS: u8, B: Ump + BufferMut> WriteProperty<B> for StatusProperty<STATUS> {
     fn write(buffer: &mut B, _v: Self::Type) {
-        buffer.buffer_mut()[0].set_octet(3, STATUS);
+        WordsMut::new(buffer).get_mut(0).set_octet(3, STATUS);
     }
     fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
         Ok(())
@@ -106,11 +112,8 @@ impl<const BANK: u8, B: Ump> Property<B> for BankProperty<BANK> {
 impl<'a, const BANK: u8, B: Ump> ReadProperty<'a, B> for BankProperty<BANK> {
     fn read(_buffer: &'a B) -> Self::Type {}
     fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        if buffer
-            .buffer()
-            .as_chunks::<4>()
-            .0
-            .iter()
+        if Words::new(buffer)
+            .packets(4)
             .all(|packet| packet[0].octet(2) == BANK)
         {
             Ok(())
@@ -122,7 +125,7 @@ impl<'a, const BANK: u8, B: Ump> ReadProperty<'a, B> for BankProperty<BANK> {
 
 impl<const BANK: u8, B: Ump + BufferMut> WriteProperty<B> for BankProperty<BANK> {
     fn write(buffer: &mut B, _v: Self::Type) {
-        buffer.buffer_mut()[0].set_octet(2, BANK);
+        WordsMut::new(buffer).get_mut(0).set_octet(2, BANK);
     }
     fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
         Ok(())
@@ -138,7 +141,7 @@ impl<B: Ump> Property<B> for OptionalChannelProperty {
 
 impl<'a, B: Ump> ReadProperty<'a, B> for OptionalChannelProperty {
     fn read(buffer: &'a B) -> Self::Type {
-        optional_channel_from_slice(buffer.buffer())
+        optional_channel_from_slice(Words::new(buffer).packet(0, 4))
     }
     fn validate(_buffer: &B) -> Result<(), crate::error::InvalidData> {
         Ok(())
@@ -147,9 +150,7 @@ impl<'a, B: Ump> ReadProperty<'a, B> for OptionalChannelProperty {
 
 impl<B: Ump + BufferMut> WriteProperty<B> for OptionalChannelProperty {
     fn write(buffer: &mut B, v: Self::Type) {
-        let buffer_slice = buffer.buffer_mut();
-        let data = buffer_slice;
-        optional_channel_to_slice(data, v);
+        optional_channel_to_slice(WordsMut::new(buffer).packet_mut(0, 4), v);
     }
     fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
         Ok(())
@@ -194,7 +195,7 @@ impl<'a, B: Ump> ReadProperty<'a, B> for ConsistentFormatsProperty {
         use crate::detail::helpers::validate_sysex_group_statuses;
 
         validate_sysex_group_statuses(
-            buffer.buffer(),
+            Words::new(buffer),
             |p| u8::from(p[0].crumb(4)) == COMPLETE_FORMAT,
             |p| u8::from(p[0].crumb(4)) == START_FORMAT,
             |p| u8::from(p[0].crumb(4)) == CONTINUE_FORMAT,
@@ -213,25 +214,22 @@ impl<B: Ump> Property<B> for GroupProperty {
 
 impl<'a, B: Ump> ReadProperty<'a, B> for GroupProperty {
     fn read(buffer: &'a B) -> Self::Type {
-        buffer.buffer()[0].nibble(1)
+        Words::new(buffer).get(0).nibble(1)
     }
     fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
         use crate::detail::helpers::sysex_group_consistent_groups;
-        sysex_group_consistent_groups(buffer.buffer(), 4, crate::ux::u4::new(UMP_MESSAGE_TYPE))
+        sysex_group_consistent_groups(Words::new(buffer), 4, crate::ux::u4::new(UMP_MESSAGE_TYPE))
     }
 }
 
 impl<B: Ump + BufferMut> WriteProperty<B> for GroupProperty {
     fn write(buffer: &mut B, group: Self::Type) {
-        for packet in buffer
-            .buffer_mut()
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-        {
-            packet[0].set_nibble(1, group);
-        }
+        crate::detail::helpers::set_packet_groups(
+            WordsMut::new(buffer),
+            4,
+            crate::ux::u4::new(UMP_MESSAGE_TYPE),
+            group,
+        );
     }
     fn validate(_v: &Self::Type) -> Result<(), crate::error::InvalidData> {
         Ok(())
@@ -242,11 +240,8 @@ impl<B: Ump + BufferMut> WriteProperty<B> for GroupProperty {
 }
 
 fn flex_data_dyn_size<B: crate::buffer::Ump>(buffer: &B) -> usize {
-    buffer
-        .buffer()
-        .as_chunks::<4>()
-        .0
-        .iter()
+    Words::new(buffer)
+        .packets(4)
         .position(|p| {
             let status: u8 = p[0].crumb(4).into();
             status == COMPLETE_FORMAT || status == END_FORMAT
@@ -272,11 +267,10 @@ fn status_to_buffer(buffer: &mut [u32], status: u8) {
     buffer[0].set_octet(3, status);
 }
 
-fn clear_payload(buffer: &mut [u32]) {
-    for packet in buffer.as_chunks_mut::<4>().0 {
-        packet[1] = 0x0;
-        packet[2] = 0x0;
-        packet[3] = 0x0;
+/// Zero the payload words of every packet in `words`.
+fn clear_payload<B: BufferMut>(mut words: WordsMut<'_, B>) {
+    for index in 0..words.packet_count(4) {
+        words.packet_mut(index, 4)[1..].fill(0x0);
     }
 }
 
@@ -286,7 +280,7 @@ mod tests {
 
     #[test]
     fn try_from_empty() {
-        let buffer = [];
+        let buffer: [u32; 0] = [];
         assert_eq!(
             FlexData::try_from(&buffer[..]),
             Err(crate::error::InvalidData("Slice is too short")),

@@ -129,11 +129,11 @@ impl<B: crate::buffer::Ump> property::Property<B> for ControllerProperty {
 
 impl<'a, B: crate::buffer::Ump> property::ReadProperty<'a, B> for ControllerProperty {
     fn validate(buffer: &B) -> Result<(), crate::error::InvalidData> {
-        let buffer = buffer.buffer();
+        let buffer = crate::detail::words::Words::new(buffer).packet(0, 2);
         validate_index(buffer[0].octet(3))
     }
     fn read(buffer: &'a B) -> Self::Type {
-        let buffer = buffer.buffer();
+        let buffer = crate::detail::words::Words::new(buffer).packet(0, 2);
         from_index_and_data(buffer[0].octet(3), buffer[1])
     }
 }
@@ -148,7 +148,8 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut> property::WriteProperty<B
         Default::default()
     }
     fn write(buffer: &mut B, v: Self::Type) {
-        let buffer = buffer.buffer_mut();
+        let mut words = crate::detail::words::WordsMut::new(buffer);
+        let buffer = words.packet_mut(0, 2);
         let (index, controller_data) = to_index_and_data(v);
         buffer[0].set_octet(3, index);
         buffer[1] = controller_data;

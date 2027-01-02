@@ -1,13 +1,24 @@
-use crate::packet::Packet;
+use crate::{buffer::Ump, packet::Packet};
 
 /// Iterator type for reading the individual packets of a
-/// [Ump](crate::buffer::Ump) backed message.
+/// [Ump](crate::buffer::Ump) backed message with buffer type `B`.
 ///
 /// Returned from [Packets::packets].
-#[derive(Debug, Clone)]
-pub struct PacketsIterator<'a>(pub(crate) core::slice::ChunksExact<'a, u32>);
+pub struct PacketsIterator<'a, B>(pub(crate) crate::detail::words::Packets<'a, B>);
 
-impl core::iter::Iterator for PacketsIterator<'_> {
+impl<B> Clone for PacketsIterator<'_, B> {
+    fn clone(&self) -> Self {
+        PacketsIterator(self.0.clone())
+    }
+}
+
+impl<B: Ump> core::fmt::Debug for PacketsIterator<'_, B> {
+    fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        fmt.debug_tuple("PacketsIterator").field(&self.0).finish()
+    }
+}
+
+impl<B: Ump> core::iter::Iterator for PacketsIterator<'_, B> {
     type Item = crate::packet::Packet;
     fn next(&mut self) -> Option<Self::Item> {
         self.0.next().map(|data| Packet::try_from(data).unwrap())
@@ -26,9 +37,9 @@ impl core::iter::Iterator for PacketsIterator<'_> {
     }
 }
 
-impl core::iter::FusedIterator for PacketsIterator<'_> {}
+impl<B: Ump> core::iter::FusedIterator for PacketsIterator<'_, B> {}
 
-impl core::iter::ExactSizeIterator for PacketsIterator<'_> {
+impl<B: Ump> core::iter::ExactSizeIterator for PacketsIterator<'_, B> {
     fn len(&self) -> usize {
         self.0.len()
     }
@@ -70,5 +81,7 @@ impl core::iter::ExactSizeIterator for PacketsIterator<'_> {
 /// assert_eq!(packets.next(), None);
 /// ```
 pub trait Packets {
-    fn packets<'a>(&'a self) -> PacketsIterator<'a>;
+    /// The buffer backing the message.
+    type Buffer: Ump;
+    fn packets(&self) -> PacketsIterator<'_, Self::Buffer>;
 }

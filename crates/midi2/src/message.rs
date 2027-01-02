@@ -2,45 +2,117 @@ mod generated;
 
 pub use generated::*;
 
-impl<'a> core::convert::TryFrom<&'a [u32]> for UmpMessage<&'a [u32]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [u32]) -> Result<Self, Self::Error> {
+impl<B: crate::buffer::Ump> UmpMessage<B> {
+    /// Wrap `buffer` as whichever message it holds, if it holds a valid one.
+    ///
+    /// The message group is chosen from the message type of the buffer's first word.
+    /// `buffer` can be of any UMP buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer` doesn't hold a valid
+    /// UMP message.
+    pub fn try_from_buffer(buffer: B) -> Result<Self, crate::error::InvalidData> {
         use crate::detail::BitOps;
         use UmpMessage::*;
 
-        if buffer.is_empty() {
+        if crate::detail::units::len(&buffer) == 0 {
             return Err(crate::error::InvalidData("Ump message slice is empty"));
         }
 
-        Ok(match u8::from(buffer[0].nibble(0)) {
+        let first_word = crate::buffer::Buffer::chunk(&buffer, 0)[0];
+        Ok(match u8::from(first_word.nibble(0)) {
             #[cfg(feature = "flex-data")]
             crate::flex_data::UMP_MESSAGE_TYPE => {
-                FlexData(crate::flex_data::FlexData::try_from(buffer)?)
+                FlexData(crate::flex_data::FlexData::try_from_buffer(buffer)?)
             }
             #[cfg(feature = "channel-voice1")]
-            crate::channel_voice1::UMP_MESSAGE_TYPE => {
-                ChannelVoice1(crate::channel_voice1::ChannelVoice1::try_from(buffer)?)
-            }
+            crate::channel_voice1::UMP_MESSAGE_TYPE => ChannelVoice1(
+                crate::channel_voice1::ChannelVoice1::try_from_buffer(buffer)?,
+            ),
             #[cfg(feature = "channel-voice2")]
-            crate::channel_voice2::UMP_MESSAGE_TYPE => {
-                ChannelVoice2(crate::channel_voice2::ChannelVoice2::try_from(buffer)?)
-            }
+            crate::channel_voice2::UMP_MESSAGE_TYPE => ChannelVoice2(
+                crate::channel_voice2::ChannelVoice2::try_from_buffer(buffer)?,
+            ),
             #[cfg(feature = "sysex7")]
-            crate::sysex7::UMP_MESSAGE_TYPE => Sysex7(crate::sysex7::Sysex7::try_from(buffer)?),
+            crate::sysex7::UMP_MESSAGE_TYPE => {
+                Sysex7(crate::sysex7::Sysex7::try_from_buffer(buffer)?)
+            }
             #[cfg(feature = "sysex8")]
-            crate::sysex8::UMP_MESSAGE_TYPE => Sysex8(crate::sysex8::Sysex8::try_from(buffer)?),
+            crate::sysex8::UMP_MESSAGE_TYPE => {
+                Sysex8(crate::sysex8::Sysex8::try_from_buffer(buffer)?)
+            }
             #[cfg(feature = "system-common")]
             crate::system_common::UMP_MESSAGE_TYPE => {
-                SystemCommon(crate::system_common::SystemCommon::try_from(buffer)?)
+                SystemCommon(crate::system_common::SystemCommon::try_from_buffer(buffer)?)
             }
             #[cfg(feature = "ump-stream")]
             crate::ump_stream::UMP_MESSAGE_TYPE => {
-                UmpStream(crate::ump_stream::UmpStream::try_from(buffer)?)
+                UmpStream(crate::ump_stream::UmpStream::try_from_buffer(buffer)?)
             }
             #[cfg(feature = "utility")]
-            crate::utility::UMP_MESSAGE_TYPE => Utility(crate::utility::Utility::try_from(buffer)?),
+            crate::utility::UMP_MESSAGE_TYPE => {
+                Utility(crate::utility::Utility::try_from_buffer(buffer)?)
+            }
             _ => Err(crate::error::InvalidData(
                 "Couldn't interpret ump message type",
+            ))?,
+        })
+    }
+}
+
+/// Implements `TryFrom` a UMP buffer type for [UmpMessage], through
+/// [`UmpMessage::try_from_buffer`].
+macro_rules! ump_message_try_from {
+    ([$($generics:tt)*] $buffer:ty) => {
+        impl<$($generics)*> core::convert::TryFrom<$buffer> for UmpMessage<$buffer> {
+            type Error = crate::error::InvalidData;
+            fn try_from(buffer: $buffer) -> Result<Self, Self::Error> {
+                Self::try_from_buffer(buffer)
+            }
+        }
+    };
+}
+
+ump_message_try_from!(['a] &'a [u32]);
+ump_message_try_from!(['a, 'b] &'a [&'b [u32]]);
+ump_message_try_from!(['a, 'b] &'a mut [&'b mut [u32]]);
+
+#[cfg(any(
+    feature = "channel-voice1",
+    feature = "sysex7",
+    feature = "system-common"
+))]
+impl<B: crate::buffer::Bytes> BytesMessage<B> {
+    /// Wrap `buffer` as whichever message it holds, if it holds a valid one.
+    ///
+    /// The message is chosen from the status byte at the start of the buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer` doesn't hold a valid
+    /// MIDI 1.0 byte message.
+    pub fn try_from_buffer(buffer: B) -> Result<Self, crate::error::InvalidData> {
+        use BytesMessage::*;
+
+        if crate::detail::units::len(&buffer) == 0 {
+            return Err(crate::error::InvalidData("Bytes slice is empty"));
+        }
+
+        Ok(match crate::buffer::Buffer::chunk(&buffer, 0)[0] {
+            #[cfg(feature = "channel-voice1")]
+            0x80..=0xEF => ChannelVoice1(crate::channel_voice1::ChannelVoice1::try_from_buffer(
+                buffer,
+            )?),
+            #[cfg(feature = "sysex7")]
+            0xF0 => Sysex7(crate::sysex7::Sysex7::try_from_buffer(buffer)?),
+            #[cfg(feature = "system-common")]
+            0xF1..=0xF6 | 0xF8..=0xFF => {
+                SystemCommon(crate::system_common::SystemCommon::try_from_buffer(buffer)?)
+            }
+            _ => Err(crate::error::InvalidData(
+                "Couldn't interpret bytes message type",
             ))?,
         })
     }
@@ -54,24 +126,7 @@ impl<'a> core::convert::TryFrom<&'a [u32]> for UmpMessage<&'a [u32]> {
 impl<'a> core::convert::TryFrom<&'a [u8]> for BytesMessage<&'a [u8]> {
     type Error = crate::error::InvalidData;
     fn try_from(buffer: &'a [u8]) -> Result<Self, Self::Error> {
-        if buffer.is_empty() {
-            return Err(crate::error::InvalidData("Bytes slice is empty"));
-        }
-        use BytesMessage::*;
-
-        Ok(match buffer[0] {
-            #[cfg(feature = "channel-voice1")]
-            0x80..=0xEF => ChannelVoice1(crate::channel_voice1::ChannelVoice1::try_from(buffer)?),
-            #[cfg(feature = "sysex7")]
-            0xF0 => Sysex7(crate::sysex7::Sysex7::try_from(buffer)?),
-            #[cfg(feature = "system-common")]
-            0xF1..=0xF6 | 0xF8..=0xFF => {
-                SystemCommon(crate::system_common::SystemCommon::try_from(buffer)?)
-            }
-            _ => Err(crate::error::InvalidData(
-                "Couldn't interpret bytes message type",
-            ))?,
-        })
+        Self::try_from_buffer(buffer)
     }
 }
 

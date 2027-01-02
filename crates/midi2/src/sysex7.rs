@@ -10,10 +10,12 @@ use crate::{
         property::{Property, ReadProperty, WriteProperty},
         sysex_splice,
         sysex_ump::{self, Sysex7Layout},
+        units,
+        words::{Words, WordsMut},
         BitOps,
     },
     error::{BufferOverflow, InvalidData},
-    traits::{Data, MinSize, Size, Sysex, SysexInternal, SysexTryResizeError},
+    traits::{MinSize, Size, Sysex, SysexInternal, SysexTryResizeError},
     ux::{u4, u7},
 };
 
@@ -144,9 +146,7 @@ impl<'a, B: Buffer> ReadProperty<'a, B> for ValidPacketSizes {
         if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32
             && buffer
                 .specialise_u32()
-                .as_chunks::<2>()
-                .0
-                .iter()
+                .packets(2)
                 .take_while(|p| u8::from(p[0].nibble(0)) == UMP_MESSAGE_TYPE)
                 .any(|p| u8::from(p[0].nibble(3)) > 6)
         {
@@ -191,12 +191,10 @@ impl<'a, B: Buffer> ReadProperty<'a, B> for ValidPayloadBytes {
             UNIT_ID_U32 => {
                 let words = buffer.specialise_u32();
                 let message_packets = words
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
+                    .packets(2)
                     .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
                     .count();
-                sysex_ump::payload_octets::<Sysex7Layout>(&words[..message_packets * 2])
+                sysex_ump::payload_octets::<Sysex7Layout, _>(words.prefix(message_packets * 2))
                     .all(is_7_bit)
             }
             _ => unreachable!(),
@@ -226,7 +224,7 @@ impl<B: Buffer> Property<B> for GroupProperty {
 impl<'a, B: Buffer> ReadProperty<'a, B> for GroupProperty {
     fn read(buffer: &'a B) -> Self::Type {
         if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
-            buffer.specialise_u32()[0].nibble(1)
+            buffer.specialise_u32().get(0).nibble(1)
         } else {
             Default::default()
         }
@@ -247,15 +245,12 @@ impl<'a, B: Buffer> ReadProperty<'a, B> for GroupProperty {
 impl<B: Buffer + BufferMut> WriteProperty<B> for GroupProperty {
     fn write(buffer: &mut B, group: Self::Type) {
         if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
-            for packet in buffer
-                .specialise_u32_mut()
-                .as_chunks_mut::<2>()
-                .0
-                .iter_mut()
-                .take_while(|packet| u8::from(packet[0].nibble(0)) == UMP_MESSAGE_TYPE)
-            {
-                packet[0].set_nibble(1, group);
-            }
+            message_helpers::set_packet_groups(
+                buffer.specialise_u32_mut(),
+                2,
+                u4::new(UMP_MESSAGE_TYPE),
+                group,
+            );
         }
     }
     fn validate(_v: &Self::Type) -> Result<(), InvalidData> {
@@ -323,7 +318,7 @@ where
     A: Buffer,
     B: Buffer + BufferMut + BufferDefault,
     R: Fn(&mut B, usize) -> Result<(), BufferOverflow>,
-    S: Fn(&mut Sysex7<B>, PayloadIterator<'_>) -> Result<(), BufferOverflow>,
+    S: Fn(&mut Sysex7<B>, PayloadIterator<'_, A>) -> Result<(), BufferOverflow>,
 {
     let mut buffer = B::default();
     resize(&mut buffer, <Sysex7<B> as MinSize<B>>::MIN_SIZE)?;
@@ -340,9 +335,9 @@ fn resize<B: BufferResize>(buffer: &mut B, size: usize) -> Result<(), BufferOver
 }
 
 /// Set the payload of a message with a resizable buffer, as [`convert`] takes it.
-fn set_payload<B: Buffer + BufferMut + BufferResize>(
+fn set_payload<A: Buffer, B: Buffer + BufferMut + BufferResize>(
     message: &mut Sysex7<B>,
-    payload: PayloadIterator<'_>,
+    payload: PayloadIterator<'_, A>,
 ) -> Result<(), BufferOverflow> {
     message.set_payload(payload);
     Ok(())
@@ -379,9 +374,7 @@ impl<B: Buffer> Size<B> for Sysex7<B> {
             UNIT_ID_U32 => {
                 self.0
                     .specialise_u32()
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
+                    .packets(2)
                     .position(|p| {
                         let status: u8 = p[0].nibble(2).into();
                         status == 0x0 || status == 0x3
@@ -398,29 +391,29 @@ impl<B: Buffer> Size<B> for Sysex7<B> {
 impl<B: Buffer> Sysex7<B> {
     /// The payload bytes of a bytes message.
     fn payload_bytes(&self) -> &[u8] {
-        let data = <B::Unit as UnitPrivate>::specialise_buffer_u8(self.data());
+        let data = &self.0.specialise_u8()[..self.size()];
         &data[1..data.len() - 1]
     }
 
     /// The words of a UMP message, up to the end of its last packet.
-    fn message_words(&self) -> &[u32] {
-        <B::Unit as UnitPrivate>::specialise_buffer_u32(self.data())
+    fn message_words(&self) -> Words<'_, B> {
+        self.0.specialise_u32().prefix(self.size())
     }
 
     /// The words of a UMP message, up to the end of its last packet.
-    fn message_words_mut(&mut self) -> &mut [u32]
+    fn message_words_mut(&mut self) -> WordsMut<'_, B>
     where
         B: BufferMut,
     {
         let size = self.size();
-        &mut self.0.specialise_u32_mut()[..size]
+        self.0.specialise_u32_mut().prefix(size)
     }
 }
 
 impl<B: Buffer> Sysex<B> for Sysex7<B> {
     type Byte = u7;
     type PayloadIterator<'a>
-        = PayloadIterator<'a>
+        = PayloadIterator<'a, B>
     where
         B::Unit: 'a,
         Self: 'a;
@@ -455,7 +448,7 @@ impl<B: Buffer> Sysex<B> for Sysex7<B> {
     fn payload_size(&self) -> usize {
         match <B::Unit as UnitPrivate>::UNIT_ID {
             UNIT_ID_U8 => self.payload_bytes().len(),
-            UNIT_ID_U32 => sysex_ump::payload_len::<Sysex7Layout>(self.message_words()),
+            UNIT_ID_U32 => sysex_ump::payload_len::<Sysex7Layout, _>(self.message_words()),
             _ => unreachable!(),
         }
     }
@@ -474,7 +467,7 @@ impl<B: Buffer> Sysex<B> for Sysex7<B> {
                 self.write_byte(index, byte);
             }
             UNIT_ID_U32 => {
-                sysex_ump::set_byte::<Sysex7Layout>(self.message_words_mut(), index, byte);
+                sysex_ump::set_byte::<Sysex7Layout, _>(self.message_words_mut(), index, byte);
             }
             _ => unreachable!(),
         }
@@ -506,7 +499,7 @@ impl<B: Buffer> SysexInternal<B> for Sysex7<B> {
     {
         // NOTE: a bytes message is always compact
         if <B::Unit as UnitPrivate>::UNIT_ID == UNIT_ID_U32 {
-            sysex_ump::compact::<Sysex7Layout>(self.message_words_mut());
+            sysex_ump::compact::<Sysex7Layout, _>(self.message_words_mut());
         }
     }
 
@@ -523,7 +516,7 @@ impl<B: Buffer> SysexInternal<B> for Sysex7<B> {
             UNIT_ID_U32 => {
                 self.0
                     .resize(sysex_ump::words_for_payload::<Sysex7Layout>(payload_size));
-                sysex_ump::fit_payload::<Sysex7Layout>(
+                sysex_ump::fit_payload::<Sysex7Layout, _>(
                     self.0.specialise_u32_mut(),
                     payload_size,
                     Ok(()),
@@ -544,7 +537,7 @@ impl<B: Buffer> SysexInternal<B> for Sysex7<B> {
                 let result = self
                     .0
                     .try_resize(payload_size + 2)
-                    .map_err(|_| SysexTryResizeError(self.0.buffer().len().saturating_sub(2)));
+                    .map_err(|_| SysexTryResizeError(units::len(&self.0).saturating_sub(2)));
                 let new_payload_size = match result {
                     Ok(()) => payload_size,
                     Err(SysexTryResizeError(capacity)) => capacity,
@@ -560,7 +553,7 @@ impl<B: Buffer> SysexInternal<B> for Sysex7<B> {
                 let resized = self
                     .0
                     .try_resize(sysex_ump::words_for_payload::<Sysex7Layout>(payload_size));
-                sysex_ump::fit_payload::<Sysex7Layout>(
+                sysex_ump::fit_payload::<Sysex7Layout, _>(
                     self.0.specialise_u32_mut(),
                     payload_size,
                     resized,
@@ -573,7 +566,7 @@ impl<B: Buffer> SysexInternal<B> for Sysex7<B> {
     fn byte(&self, index: usize) -> u7 {
         match <B::Unit as UnitPrivate>::UNIT_ID {
             UNIT_ID_U8 => u7::new(self.0.specialise_u8()[index + 1]),
-            UNIT_ID_U32 => sysex_ump::compact_byte::<Sysex7Layout>(self.message_words(), index),
+            UNIT_ID_U32 => sysex_ump::compact_byte::<Sysex7Layout, _>(self.message_words(), index),
             _ => unreachable!(),
         }
     }
@@ -584,9 +577,11 @@ impl<B: Buffer> SysexInternal<B> for Sysex7<B> {
     {
         match <B::Unit as UnitPrivate>::UNIT_ID {
             UNIT_ID_U8 => self.0.specialise_u8_mut()[index + 1] = byte.into(),
-            UNIT_ID_U32 => {
-                sysex_ump::write_compact_byte::<Sysex7Layout>(self.message_words_mut(), index, byte)
-            }
+            UNIT_ID_U32 => sysex_ump::write_compact_byte::<Sysex7Layout, _>(
+                &mut self.message_words_mut(),
+                index,
+                byte,
+            ),
             _ => unreachable!(),
         }
     }
@@ -616,16 +611,32 @@ fn move_end_byte(bytes: &mut [u8], old_payload_size: usize, payload_size: usize)
 ///
 /// Payload bytes are spread across the message's packets, so
 /// [nth](PayloadIterator::nth) has complexity O(n), where n is the number of packets it skips.
-#[derive(Debug, Clone)]
-pub struct PayloadIterator<'a>(Inner<'a>);
+pub struct PayloadIterator<'a, B>(Inner<'a, B>);
 
-#[derive(Debug, Clone)]
-enum Inner<'a> {
+enum Inner<'a, B> {
     Bytes(core::slice::Iter<'a, u8>),
-    Ump(sysex_ump::Payload<'a, Sysex7Layout>),
+    Ump(sysex_ump::Payload<'a, Sysex7Layout, B>),
 }
 
-impl Iterator for PayloadIterator<'_> {
+impl<B> Clone for PayloadIterator<'_, B> {
+    fn clone(&self) -> Self {
+        PayloadIterator(match &self.0 {
+            Inner::Bytes(bytes) => Inner::Bytes(bytes.clone()),
+            Inner::Ump(payload) => Inner::Ump(payload.clone()),
+        })
+    }
+}
+
+impl<B: Buffer> core::fmt::Debug for PayloadIterator<'_, B> {
+    fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match &self.0 {
+            Inner::Bytes(bytes) => fmt.debug_tuple("PayloadIterator").field(bytes).finish(),
+            Inner::Ump(payload) => fmt.debug_tuple("PayloadIterator").field(payload).finish(),
+        }
+    }
+}
+
+impl<B: Buffer> Iterator for PayloadIterator<'_, B> {
     type Item = u7;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -651,7 +662,7 @@ impl Iterator for PayloadIterator<'_> {
     }
 }
 
-impl ExactSizeIterator for PayloadIterator<'_> {
+impl<B: Buffer> ExactSizeIterator for PayloadIterator<'_, B> {
     fn len(&self) -> usize {
         match &self.0 {
             Inner::Bytes(bytes) => bytes.len(),
@@ -660,11 +671,12 @@ impl ExactSizeIterator for PayloadIterator<'_> {
     }
 }
 
-impl core::iter::FusedIterator for PayloadIterator<'_> {}
+impl<B: Buffer> core::iter::FusedIterator for PayloadIterator<'_, B> {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::traits::Data;
     use crate::traits::{FromBytes, FromUmp, Grouped, RebufferInto};
     use pretty_assertions::assert_eq;
 
@@ -1493,106 +1505,108 @@ mod tests {
 
     #[test]
     fn empty_message_is_compact() {
-        assert!(sysex_ump::is_compact::<Sysex7Layout>(&[
-            0x3000_0000_u32,
-            0x0000_0000
-        ]));
+        assert!(sysex_ump::is_compact::<Sysex7Layout, _>(Words::new(
+            &&[0x3000_0000_u32, 0x0000_0000][..]
+        )));
     }
 
     #[test]
     fn message_with_two_empty_packets_is_not_compact() {
-        assert!(!sysex_ump::is_compact::<Sysex7Layout>(&[
-            0x3010_0000_u32,
-            0x0000_0000,
-            0x3030_0000,
-            0x0000_0000,
-        ]));
+        assert!(!sysex_ump::is_compact::<Sysex7Layout, _>(Words::new(
+            &&[0x3010_0000_u32, 0x0000_0000, 0x3030_0000, 0x0000_0000,][..]
+        )));
     }
 
     #[test]
     fn message_with_non_contiguous_payload_is_not_compact() {
-        assert!(!sysex_ump::is_compact::<Sysex7Layout>(&[
-            0x3010_0000_u32,
-            0x0000_0000,
-            0x3021_0000,
-            0x0000_0000,
-            0x3022_0102,
-            0x0000_0000,
-            0x3023_0304,
-            0x0500_0000,
-            0x3024_0607,
-            0x0809_0000,
-            0x3025_0A0B,
-            0x0C0D_0E00,
-            0x3026_0F10,
-            0x1112_1314,
-            0x3025_1516,
-            0x1718_1900,
-            0x3034_1A1B,
-            0x1C1D_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-        ]));
+        assert!(!sysex_ump::is_compact::<Sysex7Layout, _>(Words::new(
+            &&[
+                0x3010_0000_u32,
+                0x0000_0000,
+                0x3021_0000,
+                0x0000_0000,
+                0x3022_0102,
+                0x0000_0000,
+                0x3023_0304,
+                0x0500_0000,
+                0x3024_0607,
+                0x0809_0000,
+                0x3025_0A0B,
+                0x0C0D_0E00,
+                0x3026_0F10,
+                0x1112_1314,
+                0x3025_1516,
+                0x1718_1900,
+                0x3034_1A1B,
+                0x1C1D_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+            ][..]
+        )));
     }
 
     #[test]
     fn message_with_empty_packets_is_not_compact() {
-        assert!(!sysex_ump::is_compact::<Sysex7Layout>(&[
-            0x3010_0000_u32,
-            0x0000_0000,
-            0x3021_0000,
-            0x0000_0000,
-            0x3022_0102,
-            0x0000_0000,
-            0x3020_0000,
-            0x0000_0000,
-            0x3020_0000,
-            0x0000_0000,
-            0x3023_0304,
-            0x0500_0000,
-            0x3024_0607,
-            0x0809_0000,
-            0x3025_0A0B,
-            0x0C0D_0E00,
-            0x3026_0F10,
-            0x1112_1314,
-            0x3025_1516,
-            0x1718_1900,
-            0x3034_1A1B,
-            0x1C1D_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-            0x0000_0000,
-        ]))
+        assert!(!sysex_ump::is_compact::<Sysex7Layout, _>(Words::new(
+            &&[
+                0x3010_0000_u32,
+                0x0000_0000,
+                0x3021_0000,
+                0x0000_0000,
+                0x3022_0102,
+                0x0000_0000,
+                0x3020_0000,
+                0x0000_0000,
+                0x3020_0000,
+                0x0000_0000,
+                0x3023_0304,
+                0x0500_0000,
+                0x3024_0607,
+                0x0809_0000,
+                0x3025_0A0B,
+                0x0C0D_0E00,
+                0x3026_0F10,
+                0x1112_1314,
+                0x3025_1516,
+                0x1718_1900,
+                0x3034_1A1B,
+                0x1C1D_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+                0x0000_0000,
+            ][..]
+        )))
     }
 
     #[test]
     fn large_message_with_contiguous_payload_is_compact() {
-        assert!(sysex_ump::is_compact::<Sysex7Layout>(&[
-            0x3016_0001_u32,
-            0x0203_0405,
-            0x3026_0607,
-            0x0809_0A0B,
-            0x3026_0C0D,
-            0x0E0F_1011,
-            0x3026_1213,
-            0x1415_1617,
-            0x3026_1819,
-            0x1A1B_1C1D,
-            0x3026_1E1F,
-            0x2021_2223,
-            0x3026_2425,
-            0x2627_2829,
-            0x3026_2A2B,
-            0x2C2D_2E2F,
-            0x3032_3031,
-            0x0000_0000,
-        ]));
+        assert!(sysex_ump::is_compact::<Sysex7Layout, _>(Words::new(
+            &&[
+                0x3016_0001_u32,
+                0x0203_0405,
+                0x3026_0607,
+                0x0809_0A0B,
+                0x3026_0C0D,
+                0x0E0F_1011,
+                0x3026_1213,
+                0x1415_1617,
+                0x3026_1819,
+                0x1A1B_1C1D,
+                0x3026_1E1F,
+                0x2021_2223,
+                0x3026_2425,
+                0x2627_2829,
+                0x3026_2A2B,
+                0x2C2D_2E2F,
+                0x3032_3031,
+                0x0000_0000,
+            ][..]
+        )));
     }
 
     #[test]
@@ -2090,16 +2104,18 @@ mod tests {
 
     #[test]
     fn message_with_short_second_packet_is_not_compact() {
-        assert!(!sysex_ump::is_compact::<Sysex7Layout>(&[
-            0x3016_0001_u32,
-            0x0203_0405,
-            0x3022_0607,
-            0x0000_0000,
-            0x3026_0809,
-            0x0A0B_0C0D,
-            0x3031_0E00,
-            0x0000_0000,
-        ]));
+        assert!(!sysex_ump::is_compact::<Sysex7Layout, _>(Words::new(
+            &&[
+                0x3016_0001_u32,
+                0x0203_0405,
+                0x3022_0607,
+                0x0000_0000,
+                0x3026_0809,
+                0x0A0B_0C0D,
+                0x3031_0E00,
+                0x0000_0000,
+            ][..]
+        )));
     }
 
     #[test]

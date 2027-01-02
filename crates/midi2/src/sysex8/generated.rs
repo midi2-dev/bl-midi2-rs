@@ -26,62 +26,89 @@ impl<B: crate::buffer::Ump> Sysex8<B> {
         crate::detail::property::write::<crate::sysex8::StreamIdProperty, B>(&mut self.0, value);
     }
 }
-impl<B: crate::buffer::Ump> crate::traits::Data<B> for Sysex8<B> {
+impl<B: crate::buffer::Ump + crate::buffer::Contiguous> crate::traits::Data<B> for Sysex8<B> {
     fn data(&self) -> &[B::Unit] {
         use crate::traits::Size;
-        &self.0.buffer()[..self.size()]
+        &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
     }
 }
 impl<B: crate::buffer::Ump> crate::traits::MinSize<B> for Sysex8<B> {
     const MIN_SIZE: usize = 4;
 }
-impl<'a> core::convert::TryFrom<&'a [u32]> for Sysex8<&'a [u32]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [u32]) -> core::result::Result<Self, Self::Error> {
-        if buffer.len() < <Self as crate::traits::MinSize<&[u32]>>::MIN_SIZE {
+impl<B: crate::buffer::Ump> Sysex8<B> {
+    /// Wrap `buffer`, if it holds a valid message.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+    /// chunked buffers call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+    /// in length or split a packet, if it's too short, or if its data isn't a valid
+    /// message.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+        crate::detail::units::validate_chunks(&buffer, min_size)?;
+        if crate::detail::units::len(&buffer) < min_size {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 5>, &[u32]>(
-            &buffer,
-        )?;
-        crate::detail::property::validate::<crate::sysex8::ConsistentStatuses, &[u32]>(&buffer)?;
-        crate::detail::property::validate::<crate::sysex8::ValidPacketSizes, &[u32]>(&buffer)?;
-        crate::detail::property::validate::<crate::sysex8::GroupProperty, &[u32]>(&buffer)?;
-        crate::detail::property::validate::<crate::sysex8::StreamIdProperty, &[u32]>(&buffer)?;
+        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 5>, B>(&buffer)?;
+        crate::detail::property::validate::<crate::sysex8::ConsistentStatuses, B>(&buffer)?;
+        crate::detail::property::validate::<crate::sysex8::ValidPacketSizes, B>(&buffer)?;
+        crate::detail::property::validate::<crate::sysex8::GroupProperty, B>(&buffer)?;
+        crate::detail::property::validate::<crate::sysex8::StreamIdProperty, B>(&buffer)?;
         Ok(Sysex8(buffer))
     }
 }
-impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::FromBuffer<A>>
+impl<'a> core::convert::TryFrom<&'a [u32]> for Sysex8<&'a [u32]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [u32]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for Sysex8<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]> for Sysex8<&'a mut [&'b mut [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::CopyFrom<A>>
     crate::traits::RebufferFrom<Sysex8<A>> for Sysex8<B>
 {
     fn rebuffer_from(other: Sysex8<A>) -> Self {
-        Sysex8(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+        Sysex8(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
     }
 }
-impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::TryFromBuffer<A>>
+impl<A: crate::buffer::Ump, B: crate::buffer::Ump + crate::buffer::TryCopyFrom<A>>
     crate::traits::TryRebufferFrom<Sysex8<A>> for Sysex8<B>
 {
     fn try_rebuffer_from(
         other: Sysex8<A>,
     ) -> core::result::Result<Self, crate::error::BufferOverflow> {
-        Ok(Sysex8(
-            <B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?,
-        ))
+        Ok(Sysex8(<B as crate::buffer::TryCopyFrom<A>>::try_copy_from(
+            other.0,
+        )?))
     }
 }
 impl<const SIZE: usize, A: crate::buffer::Ump> crate::traits::ArrayRebufferFrom<Sysex8<A>>
     for Sysex8<[<A as crate::buffer::Buffer>::Unit; SIZE]>
 {
     fn array_rebuffer_from(other: Sysex8<A>) -> Self {
-        use crate::traits::Data;
         let _valid = <Self as crate::traits::ArraySizeValid<
             SIZE,
             [<A as crate::buffer::Buffer>::Unit; SIZE],
         >>::VALID;
         let mut buffer =
             <[<A as crate::buffer::Buffer>::Unit; SIZE] as crate::buffer::BufferDefault>::default();
-        let message_size = other.data().len();
-        buffer[..message_size].copy_from_slice(other.data());
+        let message_size = crate::traits::Size::size(&other);
+        crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
         Sysex8(buffer)
     }
 }
@@ -92,7 +119,7 @@ impl<
             + crate::buffer::BufferResize,
     > Sysex8<B>
 {
-    #[doc = r" Create a new message backed by a resizable buffer."]
+    /// Create a new message backed by a resizable buffer.
     pub fn new() -> Sysex8<B> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         let buffer_ref_mut = &mut buffer;
@@ -111,15 +138,23 @@ impl<
     }
 }
 impl<B: crate::buffer::Ump + crate::buffer::BufferMut + crate::buffer::BufferResize> Sysex8<B> {
-    #[doc = r" Create a new message backed by the provided resizable buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided resizable buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn new_with_buffer(mut buffer: B) -> Sysex8<B> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 5>, B>(
             buffer_ref_mut,
         );
@@ -134,15 +169,28 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut + crate::buffer::BufferRes
     }
 }
 impl<B: crate::buffer::Ump + crate::buffer::BufferMut + crate::buffer::BufferTryResize> Sysex8<B> {
-    #[doc = r" Create a new message backed by the provided buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+    /// hold the message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn try_new_with_buffer(mut buffer: B) -> Result<Sysex8<B>, crate::error::BufferOverflow> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 5>, B>(
             buffer_ref_mut,
         );
@@ -157,10 +205,10 @@ impl<B: crate::buffer::Ump + crate::buffer::BufferMut + crate::buffer::BufferTry
     }
 }
 impl<const SIZE: usize> Sysex8<[u32; SIZE]> {
-    #[doc = r" Create a new message backed by a simple array type buffer."]
-    #[doc = r""]
-    #[doc = r" Note: this constructor will fail to compile for `SIZE` values"]
-    #[doc = r" which are smaller than the minimum representable message size."]
+    /// Create a new message backed by a simple array type buffer.
+    ///
+    /// Note: this constructor will fail to compile for `SIZE` values
+    /// which are smaller than the minimum representable message size.
     pub fn new() -> Sysex8<[u32; SIZE]> {
         let _valid = <Self as crate::traits::ArraySizeValid<SIZE, [u32; SIZE]>>::VALID;
         let mut buffer = [<u32 as crate::buffer::Unit>::zero(); SIZE];
@@ -188,7 +236,7 @@ impl<
             + crate::buffer::BufferTryResize,
     > Sysex8<B>
 {
-    #[doc = r" Create a new message backed by a buffer with fallible resize."]
+    /// Create a new message backed by a buffer with fallible resize.
     pub fn try_new() -> core::result::Result<Sysex8<B>, crate::error::BufferOverflow> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         buffer.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
@@ -218,16 +266,18 @@ impl<B: crate::buffer::Ump> crate::traits::Grouped<B> for Sysex8<B> {
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for Sysex8<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
-        use crate::traits::Data;
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
+        let size = crate::traits::Size::size(self);
         crate::PacketsIterator(
-            self.data()
-                .chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+            crate::detail::words::Words::new(&self.0)
+                .prefix(size)
+                .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
         )
     }
 }
 impl<B: crate::buffer::Ump> core::fmt::Debug for Sysex8<B> {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-        crate::detail::debug::fmt_units(fmt, "Sysex8", crate::buffer::Buffer::buffer(&self.0))
+        crate::detail::debug::fmt_units(fmt, "Sysex8", &self.0)
     }
 }

@@ -41,10 +41,10 @@ impl<B: crate::buffer::Buffer> NoteOff<B> {
         );
     }
 }
-impl<B: crate::buffer::Buffer> crate::traits::Data<B> for NoteOff<B> {
+impl<B: crate::buffer::Buffer + crate::buffer::Contiguous> crate::traits::Data<B> for NoteOff<B> {
     fn data(&self) -> &[B::Unit] {
         use crate::traits::Size;
-        &self.0.buffer()[..self.size()]
+        &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
     }
 }
 impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for NoteOff<B> {
@@ -54,53 +54,80 @@ impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for NoteOff<B> {
         _ => unreachable!(),
     };
 }
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for NoteOff<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
-        if buffer.len() < <Self as crate::traits::MinSize<&[U]>>::MIN_SIZE {
+impl<B: crate::buffer::Buffer> NoteOff<B> {
+    /// Wrap `buffer`, if it holds a valid message.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+    /// chunked buffers call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+    /// in length or split a packet, if it's too short, or if its data isn't a valid
+    /// message.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+        crate::detail::units::validate_chunks(&buffer, min_size)?;
+        if crate::detail::units::len(&buffer) < min_size {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, &[U]>(
+        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(&buffer)?;
+        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, B>(&buffer)?;
+        crate::detail::property::validate::<HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 8>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, &[U]>(&buffer)?;
-        crate::detail::property::validate::<
-            HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 8>,
-            &[U],
-        >(&buffer)?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 6, 0, 2, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 6, 0, 2, 6, 0>, B>(
             &buffer,
         )?;
         Ok(NoteOff(buffer))
     }
 }
-impl<
-        U: crate::buffer::Unit,
-        A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::FromBuffer<A>,
-    > crate::traits::RebufferFrom<NoteOff<A>> for NoteOff<B>
-{
-    fn rebuffer_from(other: NoteOff<A>) -> Self {
-        NoteOff(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for NoteOff<&'a [U]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for NoteOff<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]> for NoteOff<&'a mut [&'b mut [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
     }
 }
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryFromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::CopyFrom<A>,
+    > crate::traits::RebufferFrom<NoteOff<A>> for NoteOff<B>
+{
+    fn rebuffer_from(other: NoteOff<A>) -> Self {
+        NoteOff(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
+    }
+}
+impl<
+        U: crate::buffer::Unit,
+        A: crate::buffer::Buffer<Unit = U>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryCopyFrom<A>,
     > crate::traits::TryRebufferFrom<NoteOff<A>> for NoteOff<B>
 {
     fn try_rebuffer_from(
         other: NoteOff<A>,
     ) -> core::result::Result<Self, crate::error::BufferOverflow> {
         Ok(NoteOff(
-            <B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?,
+            <B as crate::buffer::TryCopyFrom<A>>::try_copy_from(other.0)?,
         ))
     }
 }
@@ -108,15 +135,14 @@ impl<const SIZE: usize, A: crate::buffer::Buffer> crate::traits::ArrayRebufferFr
     for NoteOff<[<A as crate::buffer::Buffer>::Unit; SIZE]>
 {
     fn array_rebuffer_from(other: NoteOff<A>) -> Self {
-        use crate::traits::Data;
         let _valid = <Self as crate::traits::ArraySizeValid<
             SIZE,
             [<A as crate::buffer::Buffer>::Unit; SIZE],
         >>::VALID;
         let mut buffer =
             <[<A as crate::buffer::Buffer>::Unit; SIZE] as crate::buffer::BufferDefault>::default();
-        let message_size = other.data().len();
-        buffer[..message_size].copy_from_slice(other.data());
+        let message_size = crate::traits::Size::size(&other);
+        crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
         NoteOff(buffer)
     }
 }
@@ -127,7 +153,7 @@ impl<
             + crate::buffer::BufferResize,
     > NoteOff<B>
 {
-    #[doc = r" Create a new message backed by a resizable buffer."]
+    /// Create a new message backed by a resizable buffer.
     pub fn new() -> NoteOff<B> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         let buffer_ref_mut = &mut buffer;
@@ -155,15 +181,23 @@ impl<
     }
 }
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferResize> NoteOff<B> {
-    #[doc = r" Create a new message backed by the provided resizable buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided resizable buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn new_with_buffer(mut buffer: B) -> NoteOff<B> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -189,15 +223,28 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferTryResize>
     NoteOff<B>
 {
-    #[doc = r" Create a new message backed by the provided buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+    /// hold the message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn try_new_with_buffer(mut buffer: B) -> Result<NoteOff<B>, crate::error::BufferOverflow> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -221,10 +268,10 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
     }
 }
 impl<const SIZE: usize, U: crate::buffer::Unit> NoteOff<[U; SIZE]> {
-    #[doc = r" Create a new message backed by a simple array type buffer."]
-    #[doc = r""]
-    #[doc = r" Note: this constructor will fail to compile for `SIZE` values"]
-    #[doc = r" which are smaller than the minimum representable message size."]
+    /// Create a new message backed by a simple array type buffer.
+    ///
+    /// Note: this constructor will fail to compile for `SIZE` values
+    /// which are smaller than the minimum representable message size.
     pub fn new() -> NoteOff<[U; SIZE]> {
         let _valid = <Self as crate::traits::ArraySizeValid<SIZE, [U; SIZE]>>::VALID;
         let mut buffer = [<U as crate::buffer::Unit>::zero(); SIZE];
@@ -261,7 +308,7 @@ impl<
             + crate::buffer::BufferTryResize,
     > NoteOff<B>
 {
-    #[doc = r" Create a new message backed by a buffer with fallible resize."]
+    /// Create a new message backed by a buffer with fallible resize.
     pub fn try_new() -> core::result::Result<NoteOff<B>, crate::error::BufferOverflow> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         buffer.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
@@ -593,17 +640,19 @@ impl<const SIZE: usize, A: crate::buffer::Ump> crate::traits::FromUmp<NoteOff<A>
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for NoteOff<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
-        use crate::traits::Data;
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
+        let size = crate::traits::Size::size(self);
         crate::PacketsIterator(
-            self.data()
-                .chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+            crate::detail::words::Words::new(&self.0)
+                .prefix(size)
+                .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
         )
     }
 }
 impl<B: crate::buffer::Buffer> core::fmt::Debug for NoteOff<B> {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-        crate::detail::debug::fmt_units(fmt, "NoteOff", crate::buffer::Buffer::buffer(&self.0))
+        crate::detail::debug::fmt_units(fmt, "NoteOff", &self.0)
     }
 }
 impl<B: crate::buffer::Ump> core::convert::From<NoteOff<B>> for crate::UmpMessage<B> {
@@ -649,10 +698,10 @@ impl<B: crate::buffer::Buffer> NoteOn<B> {
         );
     }
 }
-impl<B: crate::buffer::Buffer> crate::traits::Data<B> for NoteOn<B> {
+impl<B: crate::buffer::Buffer + crate::buffer::Contiguous> crate::traits::Data<B> for NoteOn<B> {
     fn data(&self) -> &[B::Unit] {
         use crate::traits::Size;
-        &self.0.buffer()[..self.size()]
+        &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
     }
 }
 impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for NoteOn<B> {
@@ -662,69 +711,95 @@ impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for NoteOn<B> {
         _ => unreachable!(),
     };
 }
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for NoteOn<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
-        if buffer.len() < <Self as crate::traits::MinSize<&[U]>>::MIN_SIZE {
+impl<B: crate::buffer::Buffer> NoteOn<B> {
+    /// Wrap `buffer`, if it holds a valid message.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+    /// chunked buffers call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+    /// in length or split a packet, if it's too short, or if its data isn't a valid
+    /// message.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+        crate::detail::units::validate_chunks(&buffer, min_size)?;
+        if crate::detail::units::len(&buffer) < min_size {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, &[U]>(
+        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(&buffer)?;
+        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, B>(&buffer)?;
+        crate::detail::property::validate::<HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 9>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, &[U]>(&buffer)?;
-        crate::detail::property::validate::<
-            HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 9>,
-            &[U],
-        >(&buffer)?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 6, 0, 2, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 6, 0, 2, 6, 0>, B>(
             &buffer,
         )?;
         Ok(NoteOn(buffer))
     }
 }
-impl<
-        U: crate::buffer::Unit,
-        A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::FromBuffer<A>,
-    > crate::traits::RebufferFrom<NoteOn<A>> for NoteOn<B>
-{
-    fn rebuffer_from(other: NoteOn<A>) -> Self {
-        NoteOn(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for NoteOn<&'a [U]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for NoteOn<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]> for NoteOn<&'a mut [&'b mut [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
     }
 }
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryFromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::CopyFrom<A>,
+    > crate::traits::RebufferFrom<NoteOn<A>> for NoteOn<B>
+{
+    fn rebuffer_from(other: NoteOn<A>) -> Self {
+        NoteOn(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
+    }
+}
+impl<
+        U: crate::buffer::Unit,
+        A: crate::buffer::Buffer<Unit = U>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryCopyFrom<A>,
     > crate::traits::TryRebufferFrom<NoteOn<A>> for NoteOn<B>
 {
     fn try_rebuffer_from(
         other: NoteOn<A>,
     ) -> core::result::Result<Self, crate::error::BufferOverflow> {
-        Ok(NoteOn(
-            <B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?,
-        ))
+        Ok(NoteOn(<B as crate::buffer::TryCopyFrom<A>>::try_copy_from(
+            other.0,
+        )?))
     }
 }
 impl<const SIZE: usize, A: crate::buffer::Buffer> crate::traits::ArrayRebufferFrom<NoteOn<A>>
     for NoteOn<[<A as crate::buffer::Buffer>::Unit; SIZE]>
 {
     fn array_rebuffer_from(other: NoteOn<A>) -> Self {
-        use crate::traits::Data;
         let _valid = <Self as crate::traits::ArraySizeValid<
             SIZE,
             [<A as crate::buffer::Buffer>::Unit; SIZE],
         >>::VALID;
         let mut buffer =
             <[<A as crate::buffer::Buffer>::Unit; SIZE] as crate::buffer::BufferDefault>::default();
-        let message_size = other.data().len();
-        buffer[..message_size].copy_from_slice(other.data());
+        let message_size = crate::traits::Size::size(&other);
+        crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
         NoteOn(buffer)
     }
 }
@@ -735,7 +810,7 @@ impl<
             + crate::buffer::BufferResize,
     > NoteOn<B>
 {
-    #[doc = r" Create a new message backed by a resizable buffer."]
+    /// Create a new message backed by a resizable buffer.
     pub fn new() -> NoteOn<B> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         let buffer_ref_mut = &mut buffer;
@@ -763,15 +838,23 @@ impl<
     }
 }
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferResize> NoteOn<B> {
-    #[doc = r" Create a new message backed by the provided resizable buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided resizable buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn new_with_buffer(mut buffer: B) -> NoteOn<B> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -797,15 +880,28 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferTryResize>
     NoteOn<B>
 {
-    #[doc = r" Create a new message backed by the provided buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+    /// hold the message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn try_new_with_buffer(mut buffer: B) -> Result<NoteOn<B>, crate::error::BufferOverflow> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -829,10 +925,10 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
     }
 }
 impl<const SIZE: usize, U: crate::buffer::Unit> NoteOn<[U; SIZE]> {
-    #[doc = r" Create a new message backed by a simple array type buffer."]
-    #[doc = r""]
-    #[doc = r" Note: this constructor will fail to compile for `SIZE` values"]
-    #[doc = r" which are smaller than the minimum representable message size."]
+    /// Create a new message backed by a simple array type buffer.
+    ///
+    /// Note: this constructor will fail to compile for `SIZE` values
+    /// which are smaller than the minimum representable message size.
     pub fn new() -> NoteOn<[U; SIZE]> {
         let _valid = <Self as crate::traits::ArraySizeValid<SIZE, [U; SIZE]>>::VALID;
         let mut buffer = [<U as crate::buffer::Unit>::zero(); SIZE];
@@ -869,7 +965,7 @@ impl<
             + crate::buffer::BufferTryResize,
     > NoteOn<B>
 {
-    #[doc = r" Create a new message backed by a buffer with fallible resize."]
+    /// Create a new message backed by a buffer with fallible resize.
     pub fn try_new() -> core::result::Result<NoteOn<B>, crate::error::BufferOverflow> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         buffer.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
@@ -1201,17 +1297,19 @@ impl<const SIZE: usize, A: crate::buffer::Ump> crate::traits::FromUmp<NoteOn<A>>
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for NoteOn<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
-        use crate::traits::Data;
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
+        let size = crate::traits::Size::size(self);
         crate::PacketsIterator(
-            self.data()
-                .chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+            crate::detail::words::Words::new(&self.0)
+                .prefix(size)
+                .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
         )
     }
 }
 impl<B: crate::buffer::Buffer> core::fmt::Debug for NoteOn<B> {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-        crate::detail::debug::fmt_units(fmt, "NoteOn", crate::buffer::Buffer::buffer(&self.0))
+        crate::detail::debug::fmt_units(fmt, "NoteOn", &self.0)
     }
 }
 impl<B: crate::buffer::Ump> core::convert::From<NoteOn<B>> for crate::UmpMessage<B> {
@@ -1257,10 +1355,12 @@ impl<B: crate::buffer::Buffer> KeyPressure<B> {
         );
     }
 }
-impl<B: crate::buffer::Buffer> crate::traits::Data<B> for KeyPressure<B> {
+impl<B: crate::buffer::Buffer + crate::buffer::Contiguous> crate::traits::Data<B>
+    for KeyPressure<B>
+{
     fn data(&self) -> &[B::Unit] {
         use crate::traits::Size;
-        &self.0.buffer()[..self.size()]
+        &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
     }
 }
 impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for KeyPressure<B> {
@@ -1270,53 +1370,82 @@ impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for KeyPressure<B> {
         _ => unreachable!(),
     };
 }
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for KeyPressure<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
-        if buffer.len() < <Self as crate::traits::MinSize<&[U]>>::MIN_SIZE {
+impl<B: crate::buffer::Buffer> KeyPressure<B> {
+    /// Wrap `buffer`, if it holds a valid message.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+    /// chunked buffers call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+    /// in length or split a packet, if it's too short, or if its data isn't a valid
+    /// message.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+        crate::detail::units::validate_chunks(&buffer, min_size)?;
+        if crate::detail::units::len(&buffer) < min_size {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, &[U]>(
+        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(&buffer)?;
+        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, B>(&buffer)?;
+        crate::detail::property::validate::<HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 10>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, &[U]>(&buffer)?;
-        crate::detail::property::validate::<
-            HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 10>,
-            &[U],
-        >(&buffer)?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 6, 0, 2, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 6, 0, 2, 6, 0>, B>(
             &buffer,
         )?;
         Ok(KeyPressure(buffer))
     }
 }
-impl<
-        U: crate::buffer::Unit,
-        A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::FromBuffer<A>,
-    > crate::traits::RebufferFrom<KeyPressure<A>> for KeyPressure<B>
+impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for KeyPressure<&'a [U]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for KeyPressure<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]>
+    for KeyPressure<&'a mut [&'b mut [u32]]>
 {
-    fn rebuffer_from(other: KeyPressure<A>) -> Self {
-        KeyPressure(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
     }
 }
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryFromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::CopyFrom<A>,
+    > crate::traits::RebufferFrom<KeyPressure<A>> for KeyPressure<B>
+{
+    fn rebuffer_from(other: KeyPressure<A>) -> Self {
+        KeyPressure(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
+    }
+}
+impl<
+        U: crate::buffer::Unit,
+        A: crate::buffer::Buffer<Unit = U>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryCopyFrom<A>,
     > crate::traits::TryRebufferFrom<KeyPressure<A>> for KeyPressure<B>
 {
     fn try_rebuffer_from(
         other: KeyPressure<A>,
     ) -> core::result::Result<Self, crate::error::BufferOverflow> {
         Ok(KeyPressure(
-            <B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?,
+            <B as crate::buffer::TryCopyFrom<A>>::try_copy_from(other.0)?,
         ))
     }
 }
@@ -1324,15 +1453,14 @@ impl<const SIZE: usize, A: crate::buffer::Buffer> crate::traits::ArrayRebufferFr
     for KeyPressure<[<A as crate::buffer::Buffer>::Unit; SIZE]>
 {
     fn array_rebuffer_from(other: KeyPressure<A>) -> Self {
-        use crate::traits::Data;
         let _valid = <Self as crate::traits::ArraySizeValid<
             SIZE,
             [<A as crate::buffer::Buffer>::Unit; SIZE],
         >>::VALID;
         let mut buffer =
             <[<A as crate::buffer::Buffer>::Unit; SIZE] as crate::buffer::BufferDefault>::default();
-        let message_size = other.data().len();
-        buffer[..message_size].copy_from_slice(other.data());
+        let message_size = crate::traits::Size::size(&other);
+        crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
         KeyPressure(buffer)
     }
 }
@@ -1343,7 +1471,7 @@ impl<
             + crate::buffer::BufferResize,
     > KeyPressure<B>
 {
-    #[doc = r" Create a new message backed by a resizable buffer."]
+    /// Create a new message backed by a resizable buffer.
     pub fn new() -> KeyPressure<B> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         let buffer_ref_mut = &mut buffer;
@@ -1373,15 +1501,23 @@ impl<
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferResize>
     KeyPressure<B>
 {
-    #[doc = r" Create a new message backed by the provided resizable buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided resizable buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn new_with_buffer(mut buffer: B) -> KeyPressure<B> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -1407,17 +1543,30 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferTryResize>
     KeyPressure<B>
 {
-    #[doc = r" Create a new message backed by the provided buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+    /// hold the message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn try_new_with_buffer(
         mut buffer: B,
     ) -> Result<KeyPressure<B>, crate::error::BufferOverflow> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -1441,10 +1590,10 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
     }
 }
 impl<const SIZE: usize, U: crate::buffer::Unit> KeyPressure<[U; SIZE]> {
-    #[doc = r" Create a new message backed by a simple array type buffer."]
-    #[doc = r""]
-    #[doc = r" Note: this constructor will fail to compile for `SIZE` values"]
-    #[doc = r" which are smaller than the minimum representable message size."]
+    /// Create a new message backed by a simple array type buffer.
+    ///
+    /// Note: this constructor will fail to compile for `SIZE` values
+    /// which are smaller than the minimum representable message size.
     pub fn new() -> KeyPressure<[U; SIZE]> {
         let _valid = <Self as crate::traits::ArraySizeValid<SIZE, [U; SIZE]>>::VALID;
         let mut buffer = [<U as crate::buffer::Unit>::zero(); SIZE];
@@ -1481,7 +1630,7 @@ impl<
             + crate::buffer::BufferTryResize,
     > KeyPressure<B>
 {
-    #[doc = r" Create a new message backed by a buffer with fallible resize."]
+    /// Create a new message backed by a buffer with fallible resize.
     pub fn try_new() -> core::result::Result<KeyPressure<B>, crate::error::BufferOverflow> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         buffer.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
@@ -1815,17 +1964,19 @@ impl<const SIZE: usize, A: crate::buffer::Ump> crate::traits::FromUmp<KeyPressur
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for KeyPressure<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
-        use crate::traits::Data;
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
+        let size = crate::traits::Size::size(self);
         crate::PacketsIterator(
-            self.data()
-                .chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+            crate::detail::words::Words::new(&self.0)
+                .prefix(size)
+                .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
         )
     }
 }
 impl<B: crate::buffer::Buffer> core::fmt::Debug for KeyPressure<B> {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-        crate::detail::debug::fmt_units(fmt, "KeyPressure", crate::buffer::Buffer::buffer(&self.0))
+        crate::detail::debug::fmt_units(fmt, "KeyPressure", &self.0)
     }
 }
 impl<B: crate::buffer::Ump> core::convert::From<KeyPressure<B>> for crate::UmpMessage<B> {
@@ -1871,10 +2022,12 @@ impl<B: crate::buffer::Buffer> ControlChange<B> {
         );
     }
 }
-impl<B: crate::buffer::Buffer> crate::traits::Data<B> for ControlChange<B> {
+impl<B: crate::buffer::Buffer + crate::buffer::Contiguous> crate::traits::Data<B>
+    for ControlChange<B>
+{
     fn data(&self) -> &[B::Unit] {
         use crate::traits::Size;
-        &self.0.buffer()[..self.size()]
+        &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
     }
 }
 impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for ControlChange<B> {
@@ -1884,53 +2037,82 @@ impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for ControlChange<B> {
         _ => unreachable!(),
     };
 }
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ControlChange<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
-        if buffer.len() < <Self as crate::traits::MinSize<&[U]>>::MIN_SIZE {
+impl<B: crate::buffer::Buffer> ControlChange<B> {
+    /// Wrap `buffer`, if it holds a valid message.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+    /// chunked buffers call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+    /// in length or split a packet, if it's too short, or if its data isn't a valid
+    /// message.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+        crate::detail::units::validate_chunks(&buffer, min_size)?;
+        if crate::detail::units::len(&buffer) < min_size {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, &[U]>(
+        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(&buffer)?;
+        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, B>(&buffer)?;
+        crate::detail::property::validate::<HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 11>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, &[U]>(&buffer)?;
-        crate::detail::property::validate::<
-            HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 11>,
-            &[U],
-        >(&buffer)?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 6, 0, 2, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 6, 0, 2, 6, 0>, B>(
             &buffer,
         )?;
         Ok(ControlChange(buffer))
     }
 }
-impl<
-        U: crate::buffer::Unit,
-        A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::FromBuffer<A>,
-    > crate::traits::RebufferFrom<ControlChange<A>> for ControlChange<B>
+impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ControlChange<&'a [U]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for ControlChange<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]>
+    for ControlChange<&'a mut [&'b mut [u32]]>
 {
-    fn rebuffer_from(other: ControlChange<A>) -> Self {
-        ControlChange(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
     }
 }
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryFromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::CopyFrom<A>,
+    > crate::traits::RebufferFrom<ControlChange<A>> for ControlChange<B>
+{
+    fn rebuffer_from(other: ControlChange<A>) -> Self {
+        ControlChange(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
+    }
+}
+impl<
+        U: crate::buffer::Unit,
+        A: crate::buffer::Buffer<Unit = U>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryCopyFrom<A>,
     > crate::traits::TryRebufferFrom<ControlChange<A>> for ControlChange<B>
 {
     fn try_rebuffer_from(
         other: ControlChange<A>,
     ) -> core::result::Result<Self, crate::error::BufferOverflow> {
         Ok(ControlChange(
-            <B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?,
+            <B as crate::buffer::TryCopyFrom<A>>::try_copy_from(other.0)?,
         ))
     }
 }
@@ -1938,15 +2120,14 @@ impl<const SIZE: usize, A: crate::buffer::Buffer> crate::traits::ArrayRebufferFr
     for ControlChange<[<A as crate::buffer::Buffer>::Unit; SIZE]>
 {
     fn array_rebuffer_from(other: ControlChange<A>) -> Self {
-        use crate::traits::Data;
         let _valid = <Self as crate::traits::ArraySizeValid<
             SIZE,
             [<A as crate::buffer::Buffer>::Unit; SIZE],
         >>::VALID;
         let mut buffer =
             <[<A as crate::buffer::Buffer>::Unit; SIZE] as crate::buffer::BufferDefault>::default();
-        let message_size = other.data().len();
-        buffer[..message_size].copy_from_slice(other.data());
+        let message_size = crate::traits::Size::size(&other);
+        crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
         ControlChange(buffer)
     }
 }
@@ -1957,7 +2138,7 @@ impl<
             + crate::buffer::BufferResize,
     > ControlChange<B>
 {
-    #[doc = r" Create a new message backed by a resizable buffer."]
+    /// Create a new message backed by a resizable buffer.
     pub fn new() -> ControlChange<B> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         let buffer_ref_mut = &mut buffer;
@@ -1987,15 +2168,23 @@ impl<
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferResize>
     ControlChange<B>
 {
-    #[doc = r" Create a new message backed by the provided resizable buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided resizable buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn new_with_buffer(mut buffer: B) -> ControlChange<B> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -2021,17 +2210,30 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferTryResize>
     ControlChange<B>
 {
-    #[doc = r" Create a new message backed by the provided buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+    /// hold the message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn try_new_with_buffer(
         mut buffer: B,
     ) -> Result<ControlChange<B>, crate::error::BufferOverflow> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -2055,10 +2257,10 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
     }
 }
 impl<const SIZE: usize, U: crate::buffer::Unit> ControlChange<[U; SIZE]> {
-    #[doc = r" Create a new message backed by a simple array type buffer."]
-    #[doc = r""]
-    #[doc = r" Note: this constructor will fail to compile for `SIZE` values"]
-    #[doc = r" which are smaller than the minimum representable message size."]
+    /// Create a new message backed by a simple array type buffer.
+    ///
+    /// Note: this constructor will fail to compile for `SIZE` values
+    /// which are smaller than the minimum representable message size.
     pub fn new() -> ControlChange<[U; SIZE]> {
         let _valid = <Self as crate::traits::ArraySizeValid<SIZE, [U; SIZE]>>::VALID;
         let mut buffer = [<U as crate::buffer::Unit>::zero(); SIZE];
@@ -2095,7 +2297,7 @@ impl<
             + crate::buffer::BufferTryResize,
     > ControlChange<B>
 {
-    #[doc = r" Create a new message backed by a buffer with fallible resize."]
+    /// Create a new message backed by a buffer with fallible resize.
     pub fn try_new() -> core::result::Result<ControlChange<B>, crate::error::BufferOverflow> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         buffer.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
@@ -2429,21 +2631,19 @@ impl<const SIZE: usize, A: crate::buffer::Ump> crate::traits::FromUmp<ControlCha
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for ControlChange<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
-        use crate::traits::Data;
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
+        let size = crate::traits::Size::size(self);
         crate::PacketsIterator(
-            self.data()
-                .chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+            crate::detail::words::Words::new(&self.0)
+                .prefix(size)
+                .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
         )
     }
 }
 impl<B: crate::buffer::Buffer> core::fmt::Debug for ControlChange<B> {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-        crate::detail::debug::fmt_units(
-            fmt,
-            "ControlChange",
-            crate::buffer::Buffer::buffer(&self.0),
-        )
+        crate::detail::debug::fmt_units(fmt, "ControlChange", &self.0)
     }
 }
 impl<B: crate::buffer::Ump> core::convert::From<ControlChange<B>> for crate::UmpMessage<B> {
@@ -2477,10 +2677,12 @@ impl<B: crate::buffer::Buffer> ProgramChange<B> {
         );
     }
 }
-impl<B: crate::buffer::Buffer> crate::traits::Data<B> for ProgramChange<B> {
+impl<B: crate::buffer::Buffer + crate::buffer::Contiguous> crate::traits::Data<B>
+    for ProgramChange<B>
+{
     fn data(&self) -> &[B::Unit] {
         use crate::traits::Size;
-        &self.0.buffer()[..self.size()]
+        &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
     }
 }
 impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for ProgramChange<B> {
@@ -2490,50 +2692,79 @@ impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for ProgramChange<B> {
         _ => unreachable!(),
     };
 }
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ProgramChange<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
-        if buffer.len() < <Self as crate::traits::MinSize<&[U]>>::MIN_SIZE {
+impl<B: crate::buffer::Buffer> ProgramChange<B> {
+    /// Wrap `buffer`, if it holds a valid message.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+    /// chunked buffers call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+    /// in length or split a packet, if it's too short, or if its data isn't a valid
+    /// message.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+        crate::detail::units::validate_chunks(&buffer, min_size)?;
+        if crate::detail::units::len(&buffer) < min_size {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, &[U]>(
+        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(&buffer)?;
+        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, B>(&buffer)?;
+        crate::detail::property::validate::<HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 12>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, &[U]>(&buffer)?;
-        crate::detail::property::validate::<
-            HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 12>,
-            &[U],
-        >(&buffer)?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, B>(
             &buffer,
         )?;
         Ok(ProgramChange(buffer))
     }
 }
-impl<
-        U: crate::buffer::Unit,
-        A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::FromBuffer<A>,
-    > crate::traits::RebufferFrom<ProgramChange<A>> for ProgramChange<B>
+impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ProgramChange<&'a [U]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for ProgramChange<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]>
+    for ProgramChange<&'a mut [&'b mut [u32]]>
 {
-    fn rebuffer_from(other: ProgramChange<A>) -> Self {
-        ProgramChange(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
     }
 }
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryFromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::CopyFrom<A>,
+    > crate::traits::RebufferFrom<ProgramChange<A>> for ProgramChange<B>
+{
+    fn rebuffer_from(other: ProgramChange<A>) -> Self {
+        ProgramChange(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
+    }
+}
+impl<
+        U: crate::buffer::Unit,
+        A: crate::buffer::Buffer<Unit = U>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryCopyFrom<A>,
     > crate::traits::TryRebufferFrom<ProgramChange<A>> for ProgramChange<B>
 {
     fn try_rebuffer_from(
         other: ProgramChange<A>,
     ) -> core::result::Result<Self, crate::error::BufferOverflow> {
         Ok(ProgramChange(
-            <B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?,
+            <B as crate::buffer::TryCopyFrom<A>>::try_copy_from(other.0)?,
         ))
     }
 }
@@ -2541,15 +2772,14 @@ impl<const SIZE: usize, A: crate::buffer::Buffer> crate::traits::ArrayRebufferFr
     for ProgramChange<[<A as crate::buffer::Buffer>::Unit; SIZE]>
 {
     fn array_rebuffer_from(other: ProgramChange<A>) -> Self {
-        use crate::traits::Data;
         let _valid = <Self as crate::traits::ArraySizeValid<
             SIZE,
             [<A as crate::buffer::Buffer>::Unit; SIZE],
         >>::VALID;
         let mut buffer =
             <[<A as crate::buffer::Buffer>::Unit; SIZE] as crate::buffer::BufferDefault>::default();
-        let message_size = other.data().len();
-        buffer[..message_size].copy_from_slice(other.data());
+        let message_size = crate::traits::Size::size(&other);
+        crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
         ProgramChange(buffer)
     }
 }
@@ -2560,7 +2790,7 @@ impl<
             + crate::buffer::BufferResize,
     > ProgramChange<B>
 {
-    #[doc = r" Create a new message backed by a resizable buffer."]
+    /// Create a new message backed by a resizable buffer.
     pub fn new() -> ProgramChange<B> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         let buffer_ref_mut = &mut buffer;
@@ -2587,15 +2817,23 @@ impl<
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferResize>
     ProgramChange<B>
 {
-    #[doc = r" Create a new message backed by the provided resizable buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided resizable buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn new_with_buffer(mut buffer: B) -> ProgramChange<B> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -2618,17 +2856,30 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferTryResize>
     ProgramChange<B>
 {
-    #[doc = r" Create a new message backed by the provided buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+    /// hold the message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn try_new_with_buffer(
         mut buffer: B,
     ) -> Result<ProgramChange<B>, crate::error::BufferOverflow> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -2649,10 +2900,10 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
     }
 }
 impl<const SIZE: usize, U: crate::buffer::Unit> ProgramChange<[U; SIZE]> {
-    #[doc = r" Create a new message backed by a simple array type buffer."]
-    #[doc = r""]
-    #[doc = r" Note: this constructor will fail to compile for `SIZE` values"]
-    #[doc = r" which are smaller than the minimum representable message size."]
+    /// Create a new message backed by a simple array type buffer.
+    ///
+    /// Note: this constructor will fail to compile for `SIZE` values
+    /// which are smaller than the minimum representable message size.
     pub fn new() -> ProgramChange<[U; SIZE]> {
         let _valid = <Self as crate::traits::ArraySizeValid<SIZE, [U; SIZE]>>::VALID;
         let mut buffer = [<U as crate::buffer::Unit>::zero(); SIZE];
@@ -2685,7 +2936,7 @@ impl<
             + crate::buffer::BufferTryResize,
     > ProgramChange<B>
 {
-    #[doc = r" Create a new message backed by a buffer with fallible resize."]
+    /// Create a new message backed by a buffer with fallible resize.
     pub fn try_new() -> core::result::Result<ProgramChange<B>, crate::error::BufferOverflow> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         buffer.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
@@ -2980,21 +3231,19 @@ impl<const SIZE: usize, A: crate::buffer::Ump> crate::traits::FromUmp<ProgramCha
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for ProgramChange<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
-        use crate::traits::Data;
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
+        let size = crate::traits::Size::size(self);
         crate::PacketsIterator(
-            self.data()
-                .chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+            crate::detail::words::Words::new(&self.0)
+                .prefix(size)
+                .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
         )
     }
 }
 impl<B: crate::buffer::Buffer> core::fmt::Debug for ProgramChange<B> {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-        crate::detail::debug::fmt_units(
-            fmt,
-            "ProgramChange",
-            crate::buffer::Buffer::buffer(&self.0),
-        )
+        crate::detail::debug::fmt_units(fmt, "ProgramChange", &self.0)
     }
 }
 impl<B: crate::buffer::Ump> core::convert::From<ProgramChange<B>> for crate::UmpMessage<B> {
@@ -3028,10 +3277,12 @@ impl<B: crate::buffer::Buffer> ChannelPressure<B> {
         );
     }
 }
-impl<B: crate::buffer::Buffer> crate::traits::Data<B> for ChannelPressure<B> {
+impl<B: crate::buffer::Buffer + crate::buffer::Contiguous> crate::traits::Data<B>
+    for ChannelPressure<B>
+{
     fn data(&self) -> &[B::Unit] {
         use crate::traits::Size;
-        &self.0.buffer()[..self.size()]
+        &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
     }
 }
 impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for ChannelPressure<B> {
@@ -3041,50 +3292,79 @@ impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for ChannelPressure<B> 
         _ => unreachable!(),
     };
 }
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ChannelPressure<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
-        if buffer.len() < <Self as crate::traits::MinSize<&[U]>>::MIN_SIZE {
+impl<B: crate::buffer::Buffer> ChannelPressure<B> {
+    /// Wrap `buffer`, if it holds a valid message.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+    /// chunked buffers call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+    /// in length or split a packet, if it's too short, or if its data isn't a valid
+    /// message.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+        crate::detail::units::validate_chunks(&buffer, min_size)?;
+        if crate::detail::units::len(&buffer) < min_size {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, &[U]>(
+        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(&buffer)?;
+        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, B>(&buffer)?;
+        crate::detail::property::validate::<HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 13>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, &[U]>(&buffer)?;
-        crate::detail::property::validate::<
-            HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 13>,
-            &[U],
-        >(&buffer)?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u7, 0, 14, 8, 1, 6, 0>, B>(
             &buffer,
         )?;
         Ok(ChannelPressure(buffer))
     }
 }
-impl<
-        U: crate::buffer::Unit,
-        A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::FromBuffer<A>,
-    > crate::traits::RebufferFrom<ChannelPressure<A>> for ChannelPressure<B>
+impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ChannelPressure<&'a [U]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for ChannelPressure<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]>
+    for ChannelPressure<&'a mut [&'b mut [u32]]>
 {
-    fn rebuffer_from(other: ChannelPressure<A>) -> Self {
-        ChannelPressure(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
     }
 }
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryFromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::CopyFrom<A>,
+    > crate::traits::RebufferFrom<ChannelPressure<A>> for ChannelPressure<B>
+{
+    fn rebuffer_from(other: ChannelPressure<A>) -> Self {
+        ChannelPressure(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
+    }
+}
+impl<
+        U: crate::buffer::Unit,
+        A: crate::buffer::Buffer<Unit = U>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryCopyFrom<A>,
     > crate::traits::TryRebufferFrom<ChannelPressure<A>> for ChannelPressure<B>
 {
     fn try_rebuffer_from(
         other: ChannelPressure<A>,
     ) -> core::result::Result<Self, crate::error::BufferOverflow> {
         Ok(ChannelPressure(
-            <B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?,
+            <B as crate::buffer::TryCopyFrom<A>>::try_copy_from(other.0)?,
         ))
     }
 }
@@ -3093,15 +3373,14 @@ impl<const SIZE: usize, A: crate::buffer::Buffer>
     for ChannelPressure<[<A as crate::buffer::Buffer>::Unit; SIZE]>
 {
     fn array_rebuffer_from(other: ChannelPressure<A>) -> Self {
-        use crate::traits::Data;
         let _valid = <Self as crate::traits::ArraySizeValid<
             SIZE,
             [<A as crate::buffer::Buffer>::Unit; SIZE],
         >>::VALID;
         let mut buffer =
             <[<A as crate::buffer::Buffer>::Unit; SIZE] as crate::buffer::BufferDefault>::default();
-        let message_size = other.data().len();
-        buffer[..message_size].copy_from_slice(other.data());
+        let message_size = crate::traits::Size::size(&other);
+        crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
         ChannelPressure(buffer)
     }
 }
@@ -3112,7 +3391,7 @@ impl<
             + crate::buffer::BufferResize,
     > ChannelPressure<B>
 {
-    #[doc = r" Create a new message backed by a resizable buffer."]
+    /// Create a new message backed by a resizable buffer.
     pub fn new() -> ChannelPressure<B> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         let buffer_ref_mut = &mut buffer;
@@ -3139,15 +3418,23 @@ impl<
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferResize>
     ChannelPressure<B>
 {
-    #[doc = r" Create a new message backed by the provided resizable buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided resizable buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn new_with_buffer(mut buffer: B) -> ChannelPressure<B> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -3170,17 +3457,30 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferTryResize>
     ChannelPressure<B>
 {
-    #[doc = r" Create a new message backed by the provided buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+    /// hold the message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn try_new_with_buffer(
         mut buffer: B,
     ) -> Result<ChannelPressure<B>, crate::error::BufferOverflow> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -3201,10 +3501,10 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
     }
 }
 impl<const SIZE: usize, U: crate::buffer::Unit> ChannelPressure<[U; SIZE]> {
-    #[doc = r" Create a new message backed by a simple array type buffer."]
-    #[doc = r""]
-    #[doc = r" Note: this constructor will fail to compile for `SIZE` values"]
-    #[doc = r" which are smaller than the minimum representable message size."]
+    /// Create a new message backed by a simple array type buffer.
+    ///
+    /// Note: this constructor will fail to compile for `SIZE` values
+    /// which are smaller than the minimum representable message size.
     pub fn new() -> ChannelPressure<[U; SIZE]> {
         let _valid = <Self as crate::traits::ArraySizeValid<SIZE, [U; SIZE]>>::VALID;
         let mut buffer = [<U as crate::buffer::Unit>::zero(); SIZE];
@@ -3237,7 +3537,7 @@ impl<
             + crate::buffer::BufferTryResize,
     > ChannelPressure<B>
 {
-    #[doc = r" Create a new message backed by a buffer with fallible resize."]
+    /// Create a new message backed by a buffer with fallible resize.
     pub fn try_new() -> core::result::Result<ChannelPressure<B>, crate::error::BufferOverflow> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         buffer.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
@@ -3532,21 +3832,19 @@ impl<const SIZE: usize, A: crate::buffer::Ump> crate::traits::FromUmp<ChannelPre
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for ChannelPressure<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
-        use crate::traits::Data;
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
+        let size = crate::traits::Size::size(self);
         crate::PacketsIterator(
-            self.data()
-                .chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+            crate::detail::words::Words::new(&self.0)
+                .prefix(size)
+                .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
         )
     }
 }
 impl<B: crate::buffer::Buffer> core::fmt::Debug for ChannelPressure<B> {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-        crate::detail::debug::fmt_units(
-            fmt,
-            "ChannelPressure",
-            crate::buffer::Buffer::buffer(&self.0),
-        )
+        crate::detail::debug::fmt_units(fmt, "ChannelPressure", &self.0)
     }
 }
 impl<B: crate::buffer::Ump> core::convert::From<ChannelPressure<B>> for crate::UmpMessage<B> {
@@ -3577,10 +3875,10 @@ impl<B: crate::buffer::Buffer> PitchBend<B> {
         crate::detail::property::write::<HybridU14<0, 8, 0, 1, 2>, B>(&mut self.0, value);
     }
 }
-impl<B: crate::buffer::Buffer> crate::traits::Data<B> for PitchBend<B> {
+impl<B: crate::buffer::Buffer + crate::buffer::Contiguous> crate::traits::Data<B> for PitchBend<B> {
     fn data(&self) -> &[B::Unit] {
         use crate::traits::Size;
-        &self.0.buffer()[..self.size()]
+        &crate::buffer::Contiguous::buffer(&self.0)[..self.size()]
     }
 }
 impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for PitchBend<B> {
@@ -3590,48 +3888,77 @@ impl<B: crate::buffer::Buffer> crate::traits::MinSize<B> for PitchBend<B> {
         _ => unreachable!(),
     };
 }
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for PitchBend<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
-        if buffer.len() < <Self as crate::traits::MinSize<&[U]>>::MIN_SIZE {
+impl<B: crate::buffer::Buffer> PitchBend<B> {
+    /// Wrap `buffer`, if it holds a valid message.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer). The `TryFrom` impls for slices and
+    /// chunked buffers call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer`'s chunks differ
+    /// in length or split a packet, if it's too short, or if its data isn't a valid
+    /// message.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        let min_size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
+        crate::detail::units::validate_chunks(&buffer, min_size)?;
+        if crate::detail::units::len(&buffer) < min_size {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, &[U]>(
+        crate::detail::property::validate::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(&buffer)?;
+        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, B>(&buffer)?;
+        crate::detail::property::validate::<HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 14>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<UmpBits<crate::ux::u4, 0, 27, 24>, &[U]>(&buffer)?;
-        crate::detail::property::validate::<
-            HybridConstant<StatusError, 0, 23, 20, 0, 7, 4, 14>,
-            &[U],
-        >(&buffer)?;
-        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, &[U]>(
+        crate::detail::property::validate::<HybridBits<crate::ux::u4, 0, 19, 16, 0, 3, 0>, B>(
             &buffer,
         )?;
-        crate::detail::property::validate::<HybridU14<0, 8, 0, 1, 2>, &[U]>(&buffer)?;
+        crate::detail::property::validate::<HybridU14<0, 8, 0, 1, 2>, B>(&buffer)?;
         Ok(PitchBend(buffer))
     }
 }
-impl<
-        U: crate::buffer::Unit,
-        A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::FromBuffer<A>,
-    > crate::traits::RebufferFrom<PitchBend<A>> for PitchBend<B>
+impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for PitchBend<&'a [U]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for PitchBend<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]>
+    for PitchBend<&'a mut [&'b mut [u32]]>
 {
-    fn rebuffer_from(other: PitchBend<A>) -> Self {
-        PitchBend(<B as crate::buffer::FromBuffer<A>>::from_buffer(other.0))
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
     }
 }
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryFromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::CopyFrom<A>,
+    > crate::traits::RebufferFrom<PitchBend<A>> for PitchBend<B>
+{
+    fn rebuffer_from(other: PitchBend<A>) -> Self {
+        PitchBend(<B as crate::buffer::CopyFrom<A>>::copy_from(other.0))
+    }
+}
+impl<
+        U: crate::buffer::Unit,
+        A: crate::buffer::Buffer<Unit = U>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryCopyFrom<A>,
     > crate::traits::TryRebufferFrom<PitchBend<A>> for PitchBend<B>
 {
     fn try_rebuffer_from(
         other: PitchBend<A>,
     ) -> core::result::Result<Self, crate::error::BufferOverflow> {
         Ok(PitchBend(
-            <B as crate::buffer::TryFromBuffer<A>>::try_from_buffer(other.0)?,
+            <B as crate::buffer::TryCopyFrom<A>>::try_copy_from(other.0)?,
         ))
     }
 }
@@ -3639,15 +3966,14 @@ impl<const SIZE: usize, A: crate::buffer::Buffer> crate::traits::ArrayRebufferFr
     for PitchBend<[<A as crate::buffer::Buffer>::Unit; SIZE]>
 {
     fn array_rebuffer_from(other: PitchBend<A>) -> Self {
-        use crate::traits::Data;
         let _valid = <Self as crate::traits::ArraySizeValid<
             SIZE,
             [<A as crate::buffer::Buffer>::Unit; SIZE],
         >>::VALID;
         let mut buffer =
             <[<A as crate::buffer::Buffer>::Unit; SIZE] as crate::buffer::BufferDefault>::default();
-        let message_size = other.data().len();
-        buffer[..message_size].copy_from_slice(other.data());
+        let message_size = crate::traits::Size::size(&other);
+        crate::detail::units::copy_to(&other.0, message_size, &mut buffer);
         PitchBend(buffer)
     }
 }
@@ -3658,7 +3984,7 @@ impl<
             + crate::buffer::BufferResize,
     > PitchBend<B>
 {
-    #[doc = r" Create a new message backed by a resizable buffer."]
+    /// Create a new message backed by a resizable buffer.
     pub fn new() -> PitchBend<B> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         let buffer_ref_mut = &mut buffer;
@@ -3683,15 +4009,23 @@ impl<
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferResize>
     PitchBend<B>
 {
-    #[doc = r" Create a new message backed by the provided resizable buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided resizable buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn new_with_buffer(mut buffer: B) -> PitchBend<B> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE);
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -3712,17 +4046,30 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
 impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::BufferTryResize>
     PitchBend<B>
 {
-    #[doc = r" Create a new message backed by the provided buffer."]
-    #[doc = r" The provided buffer will be zeroed at initialization."]
+    /// Create a new message backed by the provided buffer.
+    /// The provided buffer will be zeroed at initialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BufferOverflow`](crate::error::BufferOverflow) if the buffer can't
+    /// hold the message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffer's chunks differ in length or would split a packet.
     pub fn try_new_with_buffer(
         mut buffer: B,
     ) -> Result<PitchBend<B>, crate::error::BufferOverflow> {
+        crate::detail::units::assert_valid_chunks(
+            &buffer,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         let buffer_ref_mut = &mut buffer;
         buffer_ref_mut.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
-        let size = <Self as crate::traits::MinSize<B>>::MIN_SIZE;
-        for unit in &mut buffer_ref_mut.buffer_mut()[..size] {
-            *unit = <<B as crate::buffer::Buffer>::Unit as crate::buffer::Unit>::zero();
-        }
+        crate::detail::units::zero(
+            buffer_ref_mut,
+            <Self as crate::traits::MinSize<B>>::MIN_SIZE,
+        );
         crate::detail::property::write_default::<Constant<MessageTypeError, 0, 31, 28, 2>, B>(
             buffer_ref_mut,
         );
@@ -3741,10 +4088,10 @@ impl<B: crate::buffer::Buffer + crate::buffer::BufferMut + crate::buffer::Buffer
     }
 }
 impl<const SIZE: usize, U: crate::buffer::Unit> PitchBend<[U; SIZE]> {
-    #[doc = r" Create a new message backed by a simple array type buffer."]
-    #[doc = r""]
-    #[doc = r" Note: this constructor will fail to compile for `SIZE` values"]
-    #[doc = r" which are smaller than the minimum representable message size."]
+    /// Create a new message backed by a simple array type buffer.
+    ///
+    /// Note: this constructor will fail to compile for `SIZE` values
+    /// which are smaller than the minimum representable message size.
     pub fn new() -> PitchBend<[U; SIZE]> {
         let _valid = <Self as crate::traits::ArraySizeValid<SIZE, [U; SIZE]>>::VALID;
         let mut buffer = [<U as crate::buffer::Unit>::zero(); SIZE];
@@ -3776,7 +4123,7 @@ impl<
             + crate::buffer::BufferTryResize,
     > PitchBend<B>
 {
-    #[doc = r" Create a new message backed by a buffer with fallible resize."]
+    /// Create a new message backed by a buffer with fallible resize.
     pub fn try_new() -> core::result::Result<PitchBend<B>, crate::error::BufferOverflow> {
         let mut buffer = <B as crate::buffer::BufferDefault>::default();
         buffer.try_resize(<Self as crate::traits::MinSize<B>>::MIN_SIZE)?;
@@ -4057,17 +4404,19 @@ impl<const SIZE: usize, A: crate::buffer::Ump> crate::traits::FromUmp<PitchBend<
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for PitchBend<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
-        use crate::traits::Data;
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
+        let size = crate::traits::Size::size(self);
         crate::PacketsIterator(
-            self.data()
-                .chunks_exact(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
+            crate::detail::words::Words::new(&self.0)
+                .prefix(size)
+                .packets(<Self as crate::traits::MinSize<B>>::MIN_SIZE),
         )
     }
 }
 impl<B: crate::buffer::Buffer> core::fmt::Debug for PitchBend<B> {
     fn fmt(&self, fmt: &mut core::fmt::Formatter) -> core::result::Result<(), core::fmt::Error> {
-        crate::detail::debug::fmt_units(fmt, "PitchBend", crate::buffer::Buffer::buffer(&self.0))
+        crate::detail::debug::fmt_units(fmt, "PitchBend", &self.0)
     }
 }
 impl<B: crate::buffer::Ump> core::convert::From<PitchBend<B>> for crate::UmpMessage<B> {
@@ -4091,7 +4440,9 @@ pub enum ChannelVoice1<B: crate::buffer::Buffer> {
     ChannelPressure(ChannelPressure<B>),
     PitchBend(PitchBend<B>),
 }
-impl<B: crate::buffer::Buffer> crate::traits::Data<B> for ChannelVoice1<B> {
+impl<B: crate::buffer::Buffer + crate::buffer::Contiguous> crate::traits::Data<B>
+    for ChannelVoice1<B>
+{
     fn data(&self) -> &[B::Unit] {
         match self {
             ChannelVoice1::NoteOff(m) => crate::traits::Data::data(m),
@@ -4105,7 +4456,8 @@ impl<B: crate::buffer::Buffer> crate::traits::Data<B> for ChannelVoice1<B> {
     }
 }
 impl<B: crate::buffer::Ump> crate::Packets for ChannelVoice1<B> {
-    fn packets(&self) -> crate::PacketsIterator<'_> {
+    type Buffer = B;
+    fn packets(&self) -> crate::PacketsIterator<'_, B> {
         match self {
             ChannelVoice1::NoteOff(m) => crate::Packets::packets(m),
             ChannelVoice1::NoteOn(m) => crate::Packets::packets(m),
@@ -4312,7 +4664,7 @@ impl<
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::FromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::CopyFrom<A>,
     > crate::traits::RebufferFrom<ChannelVoice1<A>> for ChannelVoice1<B>
 {
     fn rebuffer_from(other: ChannelVoice1<A>) -> Self {
@@ -4373,7 +4725,7 @@ impl<const SIZE: usize, B: crate::buffer::Buffer> crate::traits::ArrayRebufferFr
 impl<
         U: crate::buffer::Unit,
         A: crate::buffer::Buffer<Unit = U>,
-        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryFromBuffer<A>,
+        B: crate::buffer::Buffer<Unit = U> + crate::buffer::TryCopyFrom<A>,
     > crate::traits::TryRebufferFrom<ChannelVoice1<A>> for ChannelVoice1<B>
 {
     fn try_rebuffer_from(
@@ -4404,36 +4756,69 @@ impl<
         })
     }
 }
-impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ChannelVoice1<&'a [U]> {
-    type Error = crate::error::InvalidData;
-    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
-        if buffer.is_empty() {
+impl<B: crate::buffer::Buffer> ChannelVoice1<B> {
+    /// Wrap `buffer` as whichever message it holds, if it holds a valid one.
+    ///
+    /// `buffer` can be of any buffer type, contiguous or chunked: see the
+    /// [buffer module docs](crate::buffer).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidData`](crate::error::InvalidData) if `buffer` doesn't hold a valid
+    /// message of the group.
+    pub fn try_from_buffer(buffer: B) -> core::result::Result<Self, crate::error::InvalidData> {
+        if crate::detail::units::len(&buffer) == 0 {
             return Err(crate::error::InvalidData("Slice is too short"));
         }
-        let key = match <U as crate::buffer::UnitPrivate>::UNIT_ID {
-            crate::buffer::UNIT_ID_U32 => {
-                let words = <U as crate::buffer::UnitPrivate>::specialise_buffer_u32(buffer);
-                (words[0] >> 20) & 15
+        let key = {
+            let first = crate::buffer::Buffer::chunk(&buffer, 0);
+            match <B::Unit as crate::buffer::UnitPrivate>::UNIT_ID {
+                crate::buffer::UNIT_ID_U32 => {
+                    let words =
+                        <B::Unit as crate::buffer::UnitPrivate>::specialise_buffer_u32(first);
+                    (words[0] >> 20) & 15
+                }
+                crate::buffer::UNIT_ID_U8 => {
+                    let bytes =
+                        <B::Unit as crate::buffer::UnitPrivate>::specialise_buffer_u8(first);
+                    (u32::from(bytes[0]) >> 4) & 15
+                }
+                _ => unreachable!(),
             }
-            crate::buffer::UNIT_ID_U8 => {
-                let bytes = <U as crate::buffer::UnitPrivate>::specialise_buffer_u8(buffer);
-                (u32::from(bytes[0]) >> 4) & 15
-            }
-            _ => unreachable!(),
         };
         Ok(match key {
-            8 => ChannelVoice1::NoteOff(NoteOff::try_from(buffer)?),
-            9 => ChannelVoice1::NoteOn(NoteOn::try_from(buffer)?),
-            10 => ChannelVoice1::KeyPressure(KeyPressure::try_from(buffer)?),
-            11 => ChannelVoice1::ControlChange(ControlChange::try_from(buffer)?),
-            12 => ChannelVoice1::ProgramChange(ProgramChange::try_from(buffer)?),
-            13 => ChannelVoice1::ChannelPressure(ChannelPressure::try_from(buffer)?),
-            14 => ChannelVoice1::PitchBend(PitchBend::try_from(buffer)?),
+            8 => ChannelVoice1::NoteOff(NoteOff::try_from_buffer(buffer)?),
+            9 => ChannelVoice1::NoteOn(NoteOn::try_from_buffer(buffer)?),
+            10 => ChannelVoice1::KeyPressure(KeyPressure::try_from_buffer(buffer)?),
+            11 => ChannelVoice1::ControlChange(ControlChange::try_from_buffer(buffer)?),
+            12 => ChannelVoice1::ProgramChange(ProgramChange::try_from_buffer(buffer)?),
+            13 => ChannelVoice1::ChannelPressure(ChannelPressure::try_from_buffer(buffer)?),
+            14 => ChannelVoice1::PitchBend(PitchBend::try_from_buffer(buffer)?),
             _ => {
                 return Err(crate::error::InvalidData(
                     "Unknown midi1 channel voice status",
                 ))
             }
         })
+    }
+}
+impl<'a, U: crate::buffer::Unit> core::convert::TryFrom<&'a [U]> for ChannelVoice1<&'a [U]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [U]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a [&'b [u32]]> for ChannelVoice1<&'a [&'b [u32]]> {
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a [&'b [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
+    }
+}
+impl<'a, 'b> core::convert::TryFrom<&'a mut [&'b mut [u32]]>
+    for ChannelVoice1<&'a mut [&'b mut [u32]]>
+{
+    type Error = crate::error::InvalidData;
+    fn try_from(buffer: &'a mut [&'b mut [u32]]) -> core::result::Result<Self, Self::Error> {
+        Self::try_from_buffer(buffer)
     }
 }
